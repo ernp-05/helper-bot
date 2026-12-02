@@ -609,7 +609,7 @@ class AdminCommands:
             await message.add_reaction('✅')
         return True
 
-    async def _apply_lock(self, channel):
+    async def _apply_lock(self, channel, reason=None):
         try:
             overwrites = channel.overwrites
             everyone = channel.guild.default_role
@@ -617,12 +617,12 @@ class AdminCommands:
             if ow is None:
                 ow = discord.PermissionOverwrite()
             ow.send_messages = False
-            await channel.set_permissions(everyone, overwrite=ow)
+            await channel.set_permissions(everyone, overwrite=ow, reason=reason)
             return True
         except Exception:
             return False
 
-    async def _apply_open(self, channel):
+    async def _apply_open(self, channel, reason=None):
         try:
             overwrites = channel.overwrites
             everyone = channel.guild.default_role
@@ -630,12 +630,12 @@ class AdminCommands:
             if ow is None:
                 ow = discord.PermissionOverwrite()
             ow.send_messages = None
-            await channel.set_permissions(everyone, overwrite=ow)
+            await channel.set_permissions(everyone, overwrite=ow, reason=reason)
             return True
         except Exception:
             return False
 
-    async def _apply_hide(self, channel):
+    async def _apply_hide(self, channel, reason=None):
         try:
             overwrites = channel.overwrites
             everyone = channel.guild.default_role
@@ -643,12 +643,12 @@ class AdminCommands:
             if ow is None:
                 ow = discord.PermissionOverwrite()
             ow.view_channel = False
-            await channel.set_permissions(everyone, overwrite=ow)
+            await channel.set_permissions(everyone, overwrite=ow, reason=reason)
             return True
         except Exception:
             return False
 
-    async def _apply_show(self, channel):
+    async def _apply_show(self, channel, reason=None):
         try:
             overwrites = channel.overwrites
             everyone = channel.guild.default_role
@@ -656,21 +656,32 @@ class AdminCommands:
             if ow is None:
                 ow = discord.PermissionOverwrite()
             ow.view_channel = None
-            await channel.set_permissions(everyone, overwrite=ow)
+            await channel.set_permissions(everyone, overwrite=ow, reason=reason)
             return True
         except Exception:
             return False
 
-    async def _apply_clone(self, source, target):
+    async def _apply_clone(self, source, target, reason=None):
         try:
-            await target.edit(overwrites=source.overwrites)
+            await target.edit(overwrites=source.overwrites, reason=reason)
             return True
         except Exception:
             return False
 
-    async def _apply_slowmode(self, channel, seconds):
+    async def _apply_clone_category(self, source, category, reason=None):
+        ok_any = False
+        for ch in category.channels:
+            if ch.id == source.id:
+                continue
+            if not isinstance(ch, discord.TextChannel):
+                continue
+            if await self._apply_clone(source, ch, reason):
+                ok_any = True
+        return ok_any
+
+    async def _apply_slowmode(self, channel, seconds, reason=None):
         try:
-            await channel.edit(slowmode_delay=seconds)
+            await channel.edit(slowmode_delay=seconds, reason=reason)
             return True
         except Exception:
             return False
@@ -696,9 +707,9 @@ class AdminCommands:
         except Exception:
             return False
 
-    async def _apply_unmute(self, member):
+    async def _apply_unmute(self, member, reason=None):
         try:
-            await member.timeout(None)
+            await member.timeout(None, reason=reason)
             return True
         except Exception:
             return False
@@ -862,7 +873,7 @@ class AdminCommands:
             'max_uses': max_uses,
             'temporary': temporary,
             'unique': False,
-            'reason': f"Invite created by {message.author}",
+            'reason': f"Invite created by {message.author} (via bot)",
         }
         if roles:
             payload['role_ids'] = [str(r.id) for r in roles]
@@ -920,8 +931,9 @@ class AdminCommands:
             if not self._can_act_on(message.author, target, message.guild):
                 await message.add_reaction('❌')
                 return True
+        reason = f"Nick changed by {message.author} (via bot)"
         try:
-            await target.edit(nick=new_nick)
+            await target.edit(nick=new_nick, reason=reason)
             await message.add_reaction('✅')
         except discord.Forbidden as e:
             print(f"NICK FORBIDDEN: {e}")
@@ -1011,7 +1023,8 @@ class AdminCommands:
             if seconds < 0 or seconds > 21600:
                 await interaction.followup.send("❌ Time must be between 0 and 21600 seconds.", ephemeral=True)
                 return
-            ok = await self._apply_slowmode(target, seconds)
+            reason = f"Slowmode set by {interaction.user} (via bot)"
+            ok = await self._apply_slowmode(target, seconds, reason)
             await interaction.followup.send("✅" if ok else "❌", ephemeral=True)
 
         @tree.command(name="lockchannel", description="Lock channels")
@@ -1026,9 +1039,10 @@ class AdminCommands:
                 await interaction.followup.send("❌ I don't have permission.", ephemeral=True)
                 return
             targets = self._slash_channels(interaction, channels) or [interaction.channel]
+            reason = f"Locked by {interaction.user} (via bot)"
             ok_any = False
             for ch in targets:
-                if await self._apply_lock(ch):
+                if await self._apply_lock(ch, reason):
                     ok_any = True
             await interaction.followup.send("🔒" if ok_any else "❌", ephemeral=True)
 
@@ -1044,9 +1058,10 @@ class AdminCommands:
                 await interaction.followup.send("❌ I don't have permission.", ephemeral=True)
                 return
             targets = self._slash_channels(interaction, channels) or [interaction.channel]
+            reason = f"Opened by {interaction.user} (via bot)"
             ok_any = False
             for ch in targets:
-                if await self._apply_open(ch):
+                if await self._apply_open(ch, reason):
                     ok_any = True
             await interaction.followup.send("🔓" if ok_any else "❌", ephemeral=True)
 
@@ -1062,9 +1077,10 @@ class AdminCommands:
                 await interaction.followup.send("❌ I don't have permission.", ephemeral=True)
                 return
             targets = self._slash_channels(interaction, channels) or [interaction.channel]
+            reason = f"Hidden by {interaction.user} (via bot)"
             ok_any = False
             for ch in targets:
-                if await self._apply_hide(ch):
+                if await self._apply_hide(ch, reason):
                     ok_any = True
             await interaction.followup.send("🔒" if ok_any else "❌", ephemeral=True)
 
@@ -1080,16 +1096,17 @@ class AdminCommands:
                 await interaction.followup.send("❌ I don't have permission.", ephemeral=True)
                 return
             targets = self._slash_channels(interaction, channels) or [interaction.channel]
+            reason = f"Shown by {interaction.user} (via bot)"
             ok_any = False
             for ch in targets:
-                if await self._apply_show(ch):
+                if await self._apply_show(ch, reason):
                     ok_any = True
             await interaction.followup.send("🔓" if ok_any else "❌", ephemeral=True)
 
-        @tree.command(name="cloneset", description="Copy overwrites from a channel to the current one")
-        @app_commands.describe(source_id="Source channel ID")
+        @tree.command(name="cloneset", description="Copy overwrites from a channel to the current one, or from current channel to its category")
+        @app_commands.describe(source="Source channel ID, or 'category'/'cat' to copy current channel's overwrites to its category")
         @app_commands.default_permissions(manage_channels=True)
-        async def slash_cloneset(interaction: discord.Interaction, source_id: str):
+        async def slash_cloneset(interaction: discord.Interaction, source: str):
             await interaction.response.defer(ephemeral=True)
             if not self._can_manage_channels(interaction.user):
                 await interaction.followup.send("❌ You don't have permission.", ephemeral=True)
@@ -1097,14 +1114,27 @@ class AdminCommands:
             if not self._bot_can(interaction.guild, 'manage_channels'):
                 await interaction.followup.send("❌ I don't have permission.", ephemeral=True)
                 return
+
+            reason = f"Cloneset by {interaction.user} (via bot)"
+            src_low = (source or "").strip().lower()
+
+            if src_low in ("category", "cat"):
+                current = interaction.channel
+                if not isinstance(current, discord.TextChannel) or current.category is None:
+                    await interaction.followup.send("❌ Current channel has no category.", ephemeral=True)
+                    return
+                ok = await self._apply_clone_category(current, current.category, reason)
+                await interaction.followup.send("✅" if ok else "❌", ephemeral=True)
+                return
+
             try:
-                src = interaction.guild.get_channel(int(source_id))
+                src = interaction.guild.get_channel(int(source))
             except Exception:
                 src = None
             if src is None or not isinstance(src, discord.TextChannel):
                 await interaction.followup.send("❌ Invalid source channel.", ephemeral=True)
                 return
-            ok = await self._apply_clone(src, interaction.channel)
+            ok = await self._apply_clone(src, interaction.channel, reason)
             await interaction.followup.send("✅" if ok else "❌", ephemeral=True)
 
         @tree.command(name="renamechannel", description="Rename the current channel")
@@ -1119,7 +1149,7 @@ class AdminCommands:
                 await interaction.followup.send("❌ I don't have permission.", ephemeral=True)
                 return
             try:
-                await interaction.channel.edit(name=name)
+                await interaction.channel.edit(name=name, reason=f"Renamed by {interaction.user} (via bot)")
                 await interaction.followup.send("✅", ephemeral=True)
             except Exception:
                 await interaction.followup.send("❌", ephemeral=True)
@@ -1228,9 +1258,9 @@ class AdminCommands:
             try:
                 msg = await interaction.channel.fetch_message(int(message_id))
                 if msg.pinned:
-                    await msg.unpin()
+                    await msg.unpin(reason=f"Unpinned by {interaction.user} (via bot)")
                 else:
-                    await msg.pin()
+                    await msg.pin(reason=f"Pinned by {interaction.user} (via bot)")
                 await interaction.followup.send("✅", ephemeral=True)
             except Exception:
                 await interaction.followup.send("❌", ephemeral=True)
@@ -1258,7 +1288,7 @@ class AdminCommands:
             for t in targets:
                 if not self._can_act_on(interaction.user, t, interaction.guild):
                     continue
-                ok = await self._apply_kick(t, reason or f"Kicked by {interaction.user}")
+                ok = await self._apply_kick(t, reason or f"Kicked by {interaction.user} (via bot)")
                 if ok:
                     ok_any = True
             await interaction.followup.send("✅" if ok_any else "❌", ephemeral=True)
@@ -1286,7 +1316,7 @@ class AdminCommands:
             for t in targets:
                 if not self._can_act_on(interaction.user, t, interaction.guild):
                     continue
-                ok = await self._apply_ban(t, reason or f"Banned by {interaction.user}")
+                ok = await self._apply_ban(t, reason or f"Banned by {interaction.user} (via bot)")
                 if ok:
                     ok_any = True
             await interaction.followup.send("✅" if ok_any else "❌", ephemeral=True)
@@ -1309,7 +1339,7 @@ class AdminCommands:
             if not self._can_act_on(interaction.user, member, interaction.guild):
                 await interaction.followup.send("❌ Can't act on that member.", ephemeral=True)
                 return
-            ok = await self._apply_mute(member, d, reason or f"Muted by {interaction.user}")
+            ok = await self._apply_mute(member, d, reason or f"Muted by {interaction.user} (via bot)")
             await interaction.followup.send("✅" if ok else "❌", ephemeral=True)
 
         @tree.command(name="unmute", description="Remove timeout from a member")
@@ -1323,7 +1353,7 @@ class AdminCommands:
             if not self._bot_can(interaction.guild, 'moderate_members'):
                 await interaction.followup.send("❌ I don't have permission.", ephemeral=True)
                 return
-            ok = await self._apply_unmute(member)
+            ok = await self._apply_unmute(member, reason=f"Unmuted by {interaction.user} (via bot)")
             await interaction.followup.send("✅" if ok else "❌", ephemeral=True)
 
         @tree.command(name="unban", description="Unban a user")
@@ -1340,7 +1370,7 @@ class AdminCommands:
             if not user_id.isdigit():
                 await interaction.followup.send("❌ Invalid user ID.", ephemeral=True)
                 return
-            ok = await self._apply_unban(interaction.guild, int(user_id), reason or f"Unbanned by {interaction.user}")
+            ok = await self._apply_unban(interaction.guild, int(user_id), reason or f"Unbanned by {interaction.user} (via bot)")
             await interaction.followup.send("✅" if ok else "❌", ephemeral=True)
 
         @tree.command(name="nick", description="Change a member's nickname")
@@ -1360,7 +1390,7 @@ class AdminCommands:
                 await interaction.followup.send("❌ I don't have permission.", ephemeral=True)
                 return
             try:
-                await target.edit(nick=nickname)
+                await target.edit(nick=nickname, reason=f"Nick changed by {interaction.user} (via bot)")
                 await interaction.followup.send("✅", ephemeral=True)
             except discord.Forbidden as e:
                 print(f"NICK FORBIDDEN: {e}")
@@ -1414,7 +1444,7 @@ class AdminCommands:
                 'max_uses': max_uses,
                 'temporary': temp_flag,
                 'unique': False,
-                'reason': f"Invite created by {interaction.user}",
+                'reason': f"Invite created by {interaction.user} (via bot)",
             }
             if roles:
                 payload['role_ids'] = [str(r.id) for r in roles]
@@ -1755,7 +1785,8 @@ class AdminCommands:
             if seconds < 0 or seconds > 21600:
                 await message.add_reaction('❌')
                 return True
-            ok = await self._apply_slowmode(message.channel, seconds)
+            reason = f"Slowmode set by {message.author} (via bot)"
+            ok = await self._apply_slowmode(message.channel, seconds, reason)
             await message.add_reaction('✅' if ok else '❌')
             return True
 
@@ -1785,9 +1816,10 @@ class AdminCommands:
                 if not channels:
                     await message.add_reaction('❌')
                     return True
+                reason = f"{cmd} by {message.author} (via bot)"
                 ok_any = False
                 for ch in channels:
-                    ok = await action(ch)
+                    ok = await action(ch, reason)
                     if ok:
                         ok_any = True
                 await message.add_reaction(emoji if ok_any else '❌')
@@ -1801,6 +1833,15 @@ class AdminCommands:
                 await message.add_reaction('❌')
                 return True
             rest = normalized[len('cloneset'):].strip()
+            reason = f"Cloneset by {message.author} (via bot)"
+            if rest in ("category", "cat"):
+                current = message.channel
+                if not isinstance(current, discord.TextChannel) or current.category is None:
+                    await message.add_reaction('❌')
+                    return True
+                ok = await self._apply_clone_category(current, current.category, reason)
+                await message.add_reaction('✅' if ok else '❌')
+                return True
             ids = self._extract_ids(rest)
             if len(ids) != 1:
                 await message.add_reaction('❌')
@@ -1809,7 +1850,7 @@ class AdminCommands:
             if source is None or not isinstance(source, discord.TextChannel):
                 await message.add_reaction('❌')
                 return True
-            ok = await self._apply_clone(source, message.channel)
+            ok = await self._apply_clone(source, message.channel, reason)
             await message.add_reaction('✅' if ok else '❌')
             return True
 
@@ -1825,7 +1866,7 @@ class AdminCommands:
                 await message.add_reaction('❌')
                 return True
             try:
-                await message.channel.edit(name=rest)
+                await message.channel.edit(name=rest, reason=f"Renamed by {message.author} (via bot)")
                 await message.add_reaction('✅')
             except Exception:
                 await message.add_reaction('❌')
@@ -1923,10 +1964,11 @@ class AdminCommands:
                 return True
             try:
                 target = await message.channel.fetch_message(message.reference.message_id)
+                reason = f"Pin toggled by {message.author} (via bot)"
                 if target.pinned:
-                    await target.unpin()
+                    await target.unpin(reason=reason)
                 else:
-                    await target.pin()
+                    await target.pin(reason=reason)
                 await message.add_reaction('✅')
             except Exception:
                 await message.add_reaction('❌')
@@ -1947,7 +1989,7 @@ class AdminCommands:
             for t in targets:
                 if not self._can_act_on(message.author, t, message.guild):
                     continue
-                ok = await self._apply_kick(t, f"Kicked by {message.author}")
+                ok = await self._apply_kick(t, f"Kicked by {message.author} (via bot)")
                 if ok:
                     ok_any = True
             await message.add_reaction('✅' if ok_any else '❌')
@@ -1968,7 +2010,7 @@ class AdminCommands:
             for t in targets:
                 if not self._can_act_on(message.author, t, message.guild):
                     continue
-                ok = await self._apply_ban(t, f"Banned by {message.author}")
+                ok = await self._apply_ban(t, f"Banned by {message.author} (via bot)")
                 if ok:
                     ok_any = True
             await message.add_reaction('✅' if ok_any else '❌')
@@ -2000,7 +2042,7 @@ class AdminCommands:
             for t in targets:
                 if not self._can_act_on(message.author, t, message.guild):
                     continue
-                ok = await self._apply_mute(t, duration, f"Muted by {message.author}")
+                ok = await self._apply_mute(t, duration, f"Muted by {message.author} (via bot)")
                 if ok:
                     ok_any = True
             await message.add_reaction('✅' if ok_any else '❌')
@@ -2021,7 +2063,7 @@ class AdminCommands:
             for t in targets:
                 if not self._can_act_on(message.author, t, message.guild):
                     continue
-                ok = await self._apply_unmute(t)
+                ok = await self._apply_unmute(t, reason=f"Unmuted by {message.author} (via bot)")
                 if ok:
                     ok_any = True
             await message.add_reaction('✅' if ok_any else '❌')
@@ -2041,7 +2083,7 @@ class AdminCommands:
                 return True
             ok_any = False
             for uid in ids:
-                ok = await self._apply_unban(message.guild, int(uid), f"Unbanned by {message.author}")
+                ok = await self._apply_unban(message.guild, int(uid), f"Unbanned by {message.author} (via bot)")
                 if ok:
                     ok_any = True
             await message.add_reaction('✅' if ok_any else '❌')
