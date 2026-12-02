@@ -84,6 +84,55 @@ def _extract_message_link(text):
     return int(m.group(1)), int(m.group(2)), int(m.group(3))
 
 
+def _parse_targets(guild, tokens):
+    users = []
+    roles = []
+    for tok in tokens:
+        t = tok.strip()
+        m_user = re.fullmatch(r'<@!?(\d+)>', t)
+        m_role = re.fullmatch(r'<@&(\d+)>', t)
+        m_ch = re.fullmatch(r'<#(\d+)>', t)
+        if m_user:
+            member = guild.get_member(int(m_user.group(1)))
+            if member is not None:
+                users.append(member)
+            continue
+        if m_role:
+            role = guild.get_role(int(m_role.group(1)))
+            if role is not None:
+                roles.append(role)
+            continue
+        if m_ch:
+            continue
+        if t.isdigit() and len(t) >= 15:
+            uid = int(t)
+            member = guild.get_member(uid)
+            if member is not None:
+                users.append(member)
+                continue
+            role = guild.get_role(uid)
+            if role is not None:
+                roles.append(role)
+    return users, roles
+
+
+def _extract_channel_ids(guild, tokens):
+    out = []
+    for tok in tokens:
+        t = tok.strip()
+        m_ch = re.fullmatch(r'<#(\d+)>', t)
+        if m_ch:
+            ch = guild.get_channel(int(m_ch.group(1)))
+            if isinstance(ch, discord.TextChannel):
+                out.append(ch)
+            continue
+        if t.isdigit() and len(t) >= 15:
+            ch = guild.get_channel(int(t))
+            if isinstance(ch, discord.TextChannel):
+                out.append(ch)
+    return out
+
+
 class DynamicRoleButton(discord.ui.DynamicItem[discord.ui.Button], template=r'role_(?P<id>\d+)_(?P<style>primary|secondary|success|danger)(?:_(?P<emoji>.+))?'):
     def __init__(self, role_id: int, label: str = "Role", style: str = "primary", emoji: str = None):
         super().__init__(
@@ -296,6 +345,924 @@ class BlacklistView(discord.ui.View):
             self.page += 1
         self.update_buttons()
         await interaction.response.edit_message(embed=self.build_embed(), view=self)
+
+
+class ConfirmView(discord.ui.View):
+    def __init__(self, timeout=30):
+        super().__init__(timeout=timeout)
+        self.value = None
+
+    @discord.ui.button(label="Confirm", style=discord.ButtonStyle.danger)
+    async def confirm(self, interaction: discord.Interaction, button: discord.ui.Button):
+        self.value = True
+        await interaction.response.edit_message(content="✅", view=None)
+        self.stop()
+
+    @discord.ui.button(label="Cancel", style=discord.ButtonStyle.secondary)
+    async def cancel(self, interaction: discord.Interaction, button: discord.ui.Button):
+        self.value = False
+        await interaction.response.edit_message(content="❌ Cancelled.", view=None)
+        self.stop()
+
+
+class ChannelCommands:
+    def __init__(self, bot, tree, admin):
+        self.bot = bot
+        self.tree = tree
+        self.admin = admin
+        self._setup_slash()
+
+    def _can(self, member):
+        return self.admin._can_manage_channels(member)
+
+    def _bot_ok(self, guild):
+        return self.admin._bot_can(guild, 'manage_channels')
+
+    def _setup_slash(self):
+        tree = self.tree
+        admin = self.admin
+
+        @tree.command(name="channel", description="Channel management commands")
+        @app_commands.default_permissions(manage_channels=True)
+        async def slash_channel(interaction: discord.Interaction):
+            await interaction.response.send_message("Use: hide / show / lock / open / rename / cat / move / new / delete / reset / adult / mod", ephemeral=True)
+
+        @tree.command(name="channel_hide", description="Hide a channel for everyone or for specific users/roles")
+        @app_commands.describe(channel="Channel ID (default: current)", targets="Space-separated user/role IDs or mentions")
+        @app_commands.default_permissions(manage_channels=True)
+        async def slash_channel_hide(interaction: discord.Interaction, channel: str = None, targets: str = None):
+            await self._slash_perm(interaction, channel, targets, 'hide')
+
+        @tree.command(name="channel_show", description="Show a channel for everyone or specific users/roles")
+        @app_commands.describe(channel="Channel ID (default: current)", targets="Space-separated user/role IDs or mentions")
+        @app_commands.default_permissions(manage_channels=True)
+        async def slash_channel_show(interaction: discord.Interaction, channel: str = None, targets: str = None):
+            await self._slash_perm(interaction, channel, targets, 'show')
+
+        @tree.command(name="channel_lock", description="Lock a channel for everyone or specific users/roles")
+        @app_commands.describe(channel="Channel ID (default: current)", targets="Space-separated user/role IDs or mentions")
+        @app_commands.default_permissions(manage_channels=True)
+        async def slash_channel_lock(interaction: discord.Interaction, channel: str = None, targets: str = None):
+            await self._slash_perm(interaction, channel, targets, 'lock')
+
+        @tree.command(name="channel_open", description="Open a channel for everyone or specific users/roles")
+        @app_commands.describe(channel="Channel ID (default: current)", targets="Space-separated user/role IDs or mentions")
+        @app_commands.default_permissions(manage_channels=True)
+        async def slash_channel_open(interaction: discord.Interaction, channel: str = None, targets: str = None):
+            await self._slash_perm(interaction, channel, targets, 'open')
+
+        @tree.command(name="channel_rename", description="Rename a channel")
+        @app_commands.describe(channel="Channel ID (default: current)", name="New name")
+        @app_commands.default_permissions(manage_channels=True)
+        async def slash_channel_rename(interaction: discord.Interaction, name: str, channel: str = None):
+            await interaction.response.defer(ephemeral=True)
+            if not self._can(interaction.user) or not self._bot_ok(interaction.guild):
+                await interaction.followup.send("❌", ephemeral=True)
+                return
+            target = self._resolve_channel(interaction, channel)
+            if target is None:
+                await interaction.followup.send("❌ Invalid channel.", ephemeral=True)
+                return
+            try:
+                await target.edit(name=name, reason=f"Renamed by {interaction.user} (via bot)")
+                await interaction.followup.send("✅", ephemeral=True)
+            except Exception:
+                await interaction.followup.send("❌", ephemeral=True)
+
+        @tree.command(name="channel_cat", description="Move a channel to a category (or none)")
+        @app_commands.describe(channel="Channel ID (default: current)", category="Category ID or 'none'")
+        @app_commands.default_permissions(manage_channels=True)
+        async def slash_channel_cat(interaction: discord.Interaction, category: str, channel: str = None):
+            await interaction.response.defer(ephemeral=True)
+            if not self._can(interaction.user) or not self._bot_ok(interaction.guild):
+                await interaction.followup.send("❌", ephemeral=True)
+                return
+            target = self._resolve_channel(interaction, channel)
+            if target is None:
+                await interaction.followup.send("❌ Invalid channel.", ephemeral=True)
+                return
+            cat = None
+            if category.lower() not in ("none", "0"):
+                try:
+                    cat = interaction.guild.get_channel(int(category.strip('<#>')))
+                except Exception:
+                    cat = None
+                if cat is None or not isinstance(cat, discord.CategoryChannel):
+                    await interaction.followup.send("❌ Invalid category.", ephemeral=True)
+                    return
+            try:
+                await target.edit(category=cat, reason=f"Moved by {interaction.user} (via bot)")
+                await interaction.followup.send("✅", ephemeral=True)
+            except Exception:
+                await interaction.followup.send("❌", ephemeral=True)
+
+        @tree.command(name="channel_move", description="Move a channel N positions (-1 up, 1 down, 0 no-op)")
+        @app_commands.describe(channel="Channel ID (default: current)", offset="Number of positions")
+        @app_commands.default_permissions(manage_channels=True)
+        async def slash_channel_move(interaction: discord.Interaction, offset: int, channel: str = None):
+            await interaction.response.defer(ephemeral=True)
+            if not self._can(interaction.user) or not self._bot_ok(interaction.guild):
+                await interaction.followup.send("❌", ephemeral=True)
+                return
+            target = self._resolve_channel(interaction, channel)
+            if target is None:
+                await interaction.followup.send("❌ Invalid channel.", ephemeral=True)
+                return
+            ok = await self._move_channel(target, offset)
+            await interaction.followup.send("✅" if ok else "❌", ephemeral=True)
+
+        @tree.command(name="channel_new", description="Create a new channel copying current channel overwrites")
+        @app_commands.describe(name="New channel name")
+        @app_commands.default_permissions(manage_channels=True)
+        async def slash_channel_new(interaction: discord.Interaction, name: str):
+            await interaction.response.defer(ephemeral=True)
+            if not self._can(interaction.user) or not self._bot_ok(interaction.guild):
+                await interaction.followup.send("❌", ephemeral=True)
+                return
+            src = interaction.channel
+            if not isinstance(src, discord.TextChannel):
+                await interaction.followup.send("❌ Current channel invalid.", ephemeral=True)
+                return
+            try:
+                new_ch = await src.clone(name=name, reason=f"Created by {interaction.user} (via bot)")
+                if src.category is not None:
+                    pos = src.position + 1
+                    try:
+                        await new_ch.edit(position=pos)
+                    except Exception:
+                        pass
+                await interaction.followup.send(f"✅ <#{new_ch.id}>", ephemeral=True)
+            except Exception:
+                await interaction.followup.send("❌", ephemeral=True)
+
+        @tree.command(name="channel_delete", description="Delete a channel (with confirmation)")
+        @app_commands.describe(channel="Channel ID (default: current)")
+        @app_commands.default_permissions(manage_channels=True)
+        async def slash_channel_delete(interaction: discord.Interaction, channel: str = None):
+            if not self._can(interaction.user) or not self._bot_ok(interaction.guild):
+                await interaction.response.send_message("❌", ephemeral=True)
+                return
+            target = self._resolve_channel(interaction, channel)
+            if target is None:
+                await interaction.response.send_message("❌ Invalid channel.", ephemeral=True)
+                return
+            view = ConfirmView()
+            await interaction.response.send_message(f"Delete <#{target.id}>?", view=view, ephemeral=True)
+            await view.wait()
+            if view.value:
+                try:
+                    await target.delete(reason=f"Deleted by {interaction.user} (via bot)")
+                except Exception:
+                    pass
+
+        @tree.command(name="channel_reset", description="Recreate a channel (clone + delete) to clear history")
+        @app_commands.describe(channel="Channel ID (default: current)")
+        @app_commands.default_permissions(manage_channels=True)
+        async def slash_channel_reset(interaction: discord.Interaction, channel: str = None):
+            if not self._can(interaction.user) or not self._bot_ok(interaction.guild):
+                await interaction.response.send_message("❌", ephemeral=True)
+                return
+            target = self._resolve_channel(interaction, channel)
+            if target is None:
+                await interaction.response.send_message("❌ Invalid channel.", ephemeral=True)
+                return
+            view = ConfirmView()
+            await interaction.response.send_message(f"Reset <#{target.id}>?", view=view, ephemeral=True)
+            await view.wait()
+            if not view.value:
+                return
+            try:
+                new_ch = await target.clone(reason=f"Reset by {interaction.user} (via bot)")
+                if target.category is not None:
+                    try:
+                        await new_ch.edit(position=target.position)
+                    except Exception:
+                        pass
+                await target.delete(reason=f"Reset by {interaction.user} (via bot)")
+            except Exception:
+                pass
+
+        @tree.command(name="channel_adult", description="Toggle age-restricted on a channel")
+        @app_commands.describe(channel="Channel ID (default: current)")
+        @app_commands.default_permissions(manage_channels=True)
+        async def slash_channel_adult(interaction: discord.Interaction, channel: str = None):
+            await interaction.response.defer(ephemeral=True)
+            if not self._can(interaction.user) or not self._bot_ok(interaction.guild):
+                await interaction.followup.send("❌", ephemeral=True)
+                return
+            target = self._resolve_channel(interaction, channel)
+            if target is None:
+                await interaction.followup.send("❌ Invalid channel.", ephemeral=True)
+                return
+            try:
+                new_val = not target.nsfw
+                await target.edit(nsfw=new_val, reason=f"Adult toggled by {interaction.user} (via bot)")
+                await interaction.followup.send(f"✅ {'on' if new_val else 'off'}", ephemeral=True)
+            except Exception:
+                await interaction.followup.send("❌", ephemeral=True)
+
+        @tree.command(name="channel_mod", description="Grant mod perms on a channel to users/roles")
+        @app_commands.describe(channel="Channel ID (default: current)", targets="Space-separated user/role IDs or mentions")
+        @app_commands.default_permissions(manage_channels=True)
+        async def slash_channel_mod(interaction: discord.Interaction, targets: str, channel: str = None):
+            await interaction.response.defer(ephemeral=True)
+            if not self._can(interaction.user) or not self._bot_ok(interaction.guild):
+                await interaction.followup.send("❌", ephemeral=True)
+                return
+            target = self._resolve_channel(interaction, channel)
+            if target is None:
+                await interaction.followup.send("❌ Invalid channel.", ephemeral=True)
+                return
+            users, roles = _parse_targets(interaction.guild, targets.split())
+            if not users and not roles:
+                await interaction.followup.send("❌ No targets.", ephemeral=True)
+                return
+            ok_any = False
+            for t in list(users) + list(roles):
+                try:
+                    ow = target.overwrites_for(t)
+                    ow.manage_messages = True
+                    ow.manage_channels = True
+                    ow.pin_messages = True
+                    ow.manage_permissions = True
+                    await target.set_permissions(t, overwrite=ow, reason=f"Mod granted by {interaction.user}")
+                    ok_any = True
+                except Exception:
+                    pass
+            await interaction.followup.send("✅" if ok_any else "❌", ephemeral=True)
+
+    async def _slash_perm(self, interaction, channel, targets, mode):
+        await interaction.response.defer(ephemeral=True)
+        if not self._can(interaction.user) or not self._bot_ok(interaction.guild):
+            await interaction.followup.send("❌", ephemeral=True)
+            return
+        target = self._resolve_channel(interaction, channel)
+        if target is None:
+            await interaction.followup.send("❌ Invalid channel.", ephemeral=True)
+            return
+        users, roles = _parse_targets(interaction.guild, (targets or "").split())
+        ok_any = False
+        if not users and not roles:
+            action_map = {'hide': self.admin._apply_hide, 'show': self.admin._apply_show,
+                          'lock': self.admin._apply_lock, 'open': self.admin._apply_open}
+            ok_any = await action_map[mode](target, f"{mode} by {interaction.user} (via bot)")
+        else:
+            for t in list(users) + list(roles):
+                if mode == 'hide':
+                    ok = await self.admin._apply_hide(target, f"hide by {interaction.user}", target=t)
+                elif mode == 'show':
+                    ok = await self.admin._apply_show(target, f"show by {interaction.user}", target=t)
+                elif mode == 'lock':
+                    ok = await self.admin._apply_lock(target, f"lock by {interaction.user}", target=t)
+                else:
+                    ok = await self.admin._apply_open(target, f"open by {interaction.user}", target=t)
+                if ok:
+                    ok_any = True
+        await interaction.followup.send("✅" if ok_any else "❌", ephemeral=True)
+
+    def _resolve_channel(self, interaction, channel_arg):
+        if not channel_arg:
+            return interaction.channel if isinstance(interaction.channel, discord.TextChannel) else None
+        try:
+            cid = int(channel_arg.strip('<#>'))
+        except Exception:
+            return None
+        ch = interaction.guild.get_channel(cid)
+        return ch if isinstance(ch, discord.TextChannel) else None
+
+    async def _move_channel(self, channel, offset):
+        try:
+            if channel.category is not None:
+                siblings = [c for c in channel.category.channels if isinstance(c, discord.TextChannel)]
+                idx = siblings.index(channel)
+                new_idx = max(0, min(len(siblings) - 1, idx + offset))
+                new_pos = siblings[new_idx].position
+                if offset > 0 and new_idx == len(siblings) - 1:
+                    new_pos = siblings[-1].position + 1
+                await channel.edit(position=new_pos, reason="Move (via bot)")
+            else:
+                new_pos = max(0, channel.position + offset)
+                await channel.edit(position=new_pos, reason="Move (via bot)")
+            return True
+        except Exception:
+            return False
+
+    async def handle_message(self, message, rest):
+        if not self._can(message.author):
+            await message.add_reaction('❌')
+            return True
+        if not self._bot_ok(message.guild):
+            await message.add_reaction('❌')
+            return True
+        tokens = rest.split()
+        if not tokens:
+            await message.add_reaction('❌')
+            return True
+        sub = tokens[0].lower()
+        args = tokens[1:]
+
+        if sub in ('hide', 'show', 'lock', 'open'):
+            target_ch = message.channel
+            target_tokens = []
+            for tok in args:
+                t = tok.strip()
+                if re.fullmatch(r'<#\d+>', t) or (t.isdigit() and len(t) >= 15 and message.guild.get_channel(int(t)) is not None and isinstance(message.guild.get_channel(int(t)), discord.TextChannel)):
+                    target_ch = message.guild.get_channel(int(t.strip('<#>')))
+                else:
+                    target_tokens.append(t)
+            users, roles = _parse_targets(message.guild, target_tokens)
+            ok_any = False
+            if not users and not roles:
+                if sub == 'hide':
+                    ok_any = await self.admin._apply_hide(target_ch, f"{sub} by {message.author} (via bot)")
+                elif sub == 'show':
+                    ok_any = await self.admin._apply_show(target_ch, f"{sub} by {message.author} (via bot)")
+                elif sub == 'lock':
+                    ok_any = await self.admin._apply_lock(target_ch, f"{sub} by {message.author} (via bot)")
+                else:
+                    ok_any = await self.admin._apply_open(target_ch, f"{sub} by {message.author} (via bot)")
+            else:
+                for t in list(users) + list(roles):
+                    if sub == 'hide':
+                        ok = await self.admin._apply_hide(target_ch, f"{sub} by {message.author}", target=t)
+                    elif sub == 'show':
+                        ok = await self.admin._apply_show(target_ch, f"{sub} by {message.author}", target=t)
+                    elif sub == 'lock':
+                        ok = await self.admin._apply_lock(target_ch, f"{sub} by {message.author}", target=t)
+                    else:
+                        ok = await self.admin._apply_open(target_ch, f"{sub} by {message.author}", target=t)
+                    if ok:
+                        ok_any = True
+            await message.add_reaction('✅' if ok_any else '❌')
+            return True
+
+        if sub == 'rename':
+            if not args:
+                await message.add_reaction('❌')
+                return True
+            name = " ".join(args)
+            try:
+                await message.channel.edit(name=name, reason=f"Renamed by {message.author} (via bot)")
+                await message.add_reaction('✅')
+            except Exception:
+                await message.add_reaction('❌')
+            return True
+
+        if sub == 'cat':
+            if not args:
+                await message.add_reaction('❌')
+                return True
+            cat = None
+            if args[0].lower() not in ("none", "0"):
+                try:
+                    cat = message.guild.get_channel(int(args[0].strip('<#>')))
+                except Exception:
+                    cat = None
+                if cat is None or not isinstance(cat, discord.CategoryChannel):
+                    await message.add_reaction('❌')
+                    return True
+            try:
+                await message.channel.edit(category=cat, reason=f"Moved by {message.author} (via bot)")
+                await message.add_reaction('✅')
+            except Exception:
+                await message.add_reaction('❌')
+            return True
+
+        if sub == 'move':
+            if not args:
+                await message.add_reaction('❌')
+                return True
+            try:
+                offset = int(args[0])
+            except Exception:
+                await message.add_reaction('❌')
+                return True
+            ok = await self._move_channel(message.channel, offset)
+            await message.add_reaction('✅' if ok else '❌')
+            return True
+
+        if sub == 'new':
+            if not args:
+                await message.add_reaction('❌')
+                return True
+            name = " ".join(args)
+            try:
+                new_ch = await message.channel.clone(name=name, reason=f"Created by {message.author} (via bot)")
+                if message.channel.category is not None:
+                    try:
+                        await new_ch.edit(position=message.channel.position + 1)
+                    except Exception:
+                        pass
+                await message.channel.send(f"✅ <#{new_ch.id}>")
+            except Exception:
+                await message.add_reaction('❌')
+            return True
+
+        if sub == 'delete':
+            view = ConfirmView()
+            msg = await message.channel.send(f"Delete <#{message.channel.id}>?", view=view)
+            await view.wait()
+            if view.value:
+                try:
+                    await message.channel.delete(reason=f"Deleted by {message.author} (via bot)")
+                except Exception:
+                    pass
+            return True
+
+        if sub == 'reset':
+            view = ConfirmView()
+            await message.channel.send(f"Reset <#{message.channel.id}>?", view=view)
+            await view.wait()
+            if not view.value:
+                return True
+            try:
+                new_ch = await message.channel.clone(reason=f"Reset by {message.author} (via bot)")
+                if message.channel.category is not None:
+                    try:
+                        await new_ch.edit(position=message.channel.position)
+                    except Exception:
+                        pass
+                await message.channel.delete(reason=f"Reset by {message.author} (via bot)")
+            except Exception:
+                pass
+            return True
+
+        if sub == 'adult':
+            try:
+                new_val = not message.channel.nsfw
+                await message.channel.edit(nsfw=new_val, reason=f"Adult toggled by {message.author} (via bot)")
+                await message.add_reaction('✅')
+            except Exception:
+                await message.add_reaction('❌')
+            return True
+
+        if sub == 'mod':
+            if not args:
+                await message.add_reaction('❌')
+                return True
+            users, roles = _parse_targets(message.guild, args)
+            if not users and not roles:
+                await message.add_reaction('❌')
+                return True
+            ok_any = False
+            for t in list(users) + list(roles):
+                try:
+                    ow = message.channel.overwrites_for(t)
+                    ow.manage_messages = True
+                    ow.manage_channels = True
+                    ow.pin_messages = True
+                    ow.manage_permissions = True
+                    await message.channel.set_permissions(t, overwrite=ow, reason=f"Mod granted by {message.author}")
+                    ok_any = True
+                except Exception:
+                    pass
+            await message.add_reaction('✅' if ok_any else '❌')
+            return True
+
+        await message.add_reaction('❌')
+        return True
+
+
+class RoleCommands:
+    def __init__(self, bot, tree, admin):
+        self.bot = bot
+        self.tree = tree
+        self.admin = admin
+        self._setup_slash()
+
+    def _can(self, member):
+        return self.admin._can_manage_roles(member)
+
+    def _bot_ok(self, guild):
+        return self.admin._bot_can(guild, 'manage_roles')
+
+    def _setup_slash(self):
+        tree = self.tree
+
+        @tree.command(name="role", description="Role management commands")
+        @app_commands.default_permissions(manage_roles=True)
+        async def slash_role(interaction: discord.Interaction):
+            await interaction.response.send_message("Use: list / listm / create / delete / add / rem / color / sort", ephemeral=True)
+
+        @tree.command(name="role_list", description="List user IDs with a role")
+        @app_commands.describe(role="Role ID or mention", mention="Ping users instead of just IDs")
+        @app_commands.default_permissions(manage_roles=True)
+        async def slash_role_list(interaction: discord.Interaction, role: str, mention: bool = False):
+            await interaction.response.defer(ephemeral=True)
+            if not self._can(interaction.user):
+                await interaction.followup.send("❌", ephemeral=True)
+                return
+            r = self._resolve_role(interaction.guild, role)
+            if r is None:
+                await interaction.followup.send("❌ Invalid role.", ephemeral=True)
+                return
+            members = list(r.members)
+            if not members:
+                await interaction.followup.send("Empty.", ephemeral=True)
+                return
+            lines = []
+            cur = ""
+            for m in members:
+                piece = (m.mention if mention else str(m.id)) + "\n"
+                if len(cur) + len(piece) > 1900:
+                    lines.append(cur)
+                    cur = ""
+                cur += piece
+            if cur:
+                lines.append(cur)
+            for chunk in lines:
+                await interaction.followup.send(chunk, ephemeral=True)
+
+        @tree.command(name="role_listm", description="List users with a role, mentioning them")
+        @app_commands.describe(role="Role ID or mention")
+        @app_commands.default_permissions(manage_roles=True)
+        async def slash_role_listm(interaction: discord.Interaction, role: str):
+            await interaction.response.defer(ephemeral=True)
+            if not self._can(interaction.user):
+                await interaction.followup.send("❌", ephemeral=True)
+                return
+            r = self._resolve_role(interaction.guild, role)
+            if r is None:
+                await interaction.followup.send("❌ Invalid role.", ephemeral=True)
+                return
+            members = list(r.members)
+            if not members:
+                await interaction.followup.send("Empty.", ephemeral=True)
+                return
+            lines = []
+            cur = ""
+            for m in members:
+                piece = m.mention + "\n"
+                if len(cur) + len(piece) > 1900:
+                    lines.append(cur)
+                    cur = ""
+                cur += piece
+            if cur:
+                lines.append(cur)
+            for chunk in lines:
+                await interaction.followup.send(chunk, ephemeral=True)
+
+        @tree.command(name="role_create", description="Create a role")
+        @app_commands.describe(name="Role name")
+        @app_commands.default_permissions(manage_roles=True)
+        async def slash_role_create(interaction: discord.Interaction, name: str):
+            await interaction.response.defer(ephemeral=True)
+            if not self._can(interaction.user) or not self._bot_ok(interaction.guild):
+                await interaction.followup.send("❌", ephemeral=True)
+                return
+            try:
+                r = await interaction.guild.create_role(name=name, reason=f"Created by {interaction.user}")
+                await interaction.followup.send(f"✅ {r.id}", ephemeral=True)
+            except Exception:
+                await interaction.followup.send("❌", ephemeral=True)
+
+        @tree.command(name="role_delete", description="Delete a role")
+        @app_commands.describe(role="Role ID or mention")
+        @app_commands.default_permissions(manage_roles=True)
+        async def slash_role_delete(interaction: discord.Interaction, role: str):
+            await interaction.response.defer(ephemeral=True)
+            if not self._can(interaction.user) or not self._bot_ok(interaction.guild):
+                await interaction.followup.send("❌", ephemeral=True)
+                return
+            r = self._resolve_role(interaction.guild, role)
+            if r is None:
+                await interaction.followup.send("❌", ephemeral=True)
+                return
+            if not self.admin._is_guild_owner(interaction.guild, interaction.user.id) and not interaction.user.guild_permissions.administrator:
+                if interaction.user.top_role.position <= r.position:
+                    await interaction.followup.send("❌ Role not below you.", ephemeral=True)
+                    return
+            try:
+                await r.delete(reason=f"Deleted by {interaction.user}")
+                await interaction.followup.send("✅", ephemeral=True)
+            except Exception:
+                await interaction.followup.send("❌", ephemeral=True)
+
+        @tree.command(name="role_add", description="Add a role to users (comma-separated IDs/mentions after role)")
+        @app_commands.describe(role="Role ID or mention", users="Comma-separated user IDs/mentions")
+        @app_commands.default_permissions(manage_roles=True)
+        async def slash_role_add(interaction: discord.Interaction, role: str, users: str):
+            await interaction.response.defer(ephemeral=True)
+            if not self._can(interaction.user) or not self._bot_ok(interaction.guild):
+                await interaction.followup.send("❌", ephemeral=True)
+                return
+            r = self._resolve_role(interaction.guild, role)
+            if r is None:
+                await interaction.followup.send("❌ Role invalid.", ephemeral=True)
+                return
+            if not self.admin._is_guild_owner(interaction.guild, interaction.user.id) and not interaction.user.guild_permissions.administrator:
+                if interaction.user.top_role.position <= r.position:
+                    await interaction.followup.send("❌ Role not below you.", ephemeral=True)
+                    return
+            targets = self._resolve_members(interaction.guild, users)
+            if not targets:
+                await interaction.followup.send("❌ No users.", ephemeral=True)
+                return
+            ok_any = False
+            for m in targets:
+                if not self.admin._can_act_on(interaction.user, m, interaction.guild):
+                    continue
+                try:
+                    await m.add_roles(r, reason=f"Added by {interaction.user}")
+                    ok_any = True
+                except Exception:
+                    pass
+            await interaction.followup.send("✅" if ok_any else "❌", ephemeral=True)
+
+        @tree.command(name="role_rem", description="Remove a role from users")
+        @app_commands.describe(role="Role ID or mention", users="Comma-separated user IDs/mentions")
+        @app_commands.default_permissions(manage_roles=True)
+        async def slash_role_rem(interaction: discord.Interaction, role: str, users: str):
+            await interaction.response.defer(ephemeral=True)
+            if not self._can(interaction.user) or not self._bot_ok(interaction.guild):
+                await interaction.followup.send("❌", ephemeral=True)
+                return
+            r = self._resolve_role(interaction.guild, role)
+            if r is None:
+                await interaction.followup.send("❌ Role invalid.", ephemeral=True)
+                return
+            if not self.admin._is_guild_owner(interaction.guild, interaction.user.id) and not interaction.user.guild_permissions.administrator:
+                if interaction.user.top_role.position <= r.position:
+                    await interaction.followup.send("❌ Role not below you.", ephemeral=True)
+                    return
+            targets = self._resolve_members(interaction.guild, users)
+            if not targets:
+                await interaction.followup.send("❌ No users.", ephemeral=True)
+                return
+            ok_any = False
+            for m in targets:
+                if not self.admin._can_act_on(interaction.user, m, interaction.guild):
+                    continue
+                try:
+                    await m.remove_roles(r, reason=f"Removed by {interaction.user}")
+                    ok_any = True
+                except Exception:
+                    pass
+            await interaction.followup.send("✅" if ok_any else "❌", ephemeral=True)
+
+        @tree.command(name="role_color", description="Change a role's color")
+        @app_commands.describe(role="Role ID or mention", color="Hex color (# optional)")
+        @app_commands.default_permissions(manage_roles=True)
+        async def slash_role_color(interaction: discord.Interaction, role: str, color: str):
+            await interaction.response.defer(ephemeral=True)
+            if not self._can(interaction.user) or not self._bot_ok(interaction.guild):
+                await interaction.followup.send("❌", ephemeral=True)
+                return
+            r = self._resolve_role(interaction.guild, role)
+            if r is None:
+                await interaction.followup.send("❌ Role invalid.", ephemeral=True)
+                return
+            val = _parse_hex_color(color)
+            if val is None:
+                await interaction.followup.send("❌ Invalid hex.", ephemeral=True)
+                return
+            if val == 0:
+                val = 1
+            if not self.admin._is_guild_owner(interaction.guild, interaction.user.id) and not interaction.user.guild_permissions.administrator:
+                if interaction.user.top_role.position <= r.position:
+                    await interaction.followup.send("❌ Role not below you.", ephemeral=True)
+                    return
+            try:
+                await r.edit(color=discord.Color(val), reason=f"Color by {interaction.user}")
+                await interaction.followup.send("✅", ephemeral=True)
+            except Exception:
+                await interaction.followup.send("❌", ephemeral=True)
+
+        @tree.command(name="role_sort", description="Reorder roles: first arg is anchor, following go below in order")
+        @app_commands.describe(roles="Space-separated role IDs/mentions (first = anchor)")
+        @app_commands.default_permissions(manage_roles=True)
+        async def slash_role_sort(interaction: discord.Interaction, roles: str):
+            await interaction.response.defer(ephemeral=True)
+            if not self._can(interaction.user) or not self._bot_ok(interaction.guild):
+                await interaction.followup.send("❌", ephemeral=True)
+                return
+            tokens = roles.split()
+            resolved = []
+            for tok in tokens:
+                r = self._resolve_role(interaction.guild, tok)
+                if r is None:
+                    await interaction.followup.send(f"❌ Invalid role: {tok}", ephemeral=True)
+                    return
+                resolved.append(r)
+            if not resolved:
+                await interaction.followup.send("❌ No roles.", ephemeral=True)
+                return
+            anchor = resolved[0]
+            positions = []
+            base = anchor.position
+            for i, r in enumerate(resolved):
+                try:
+                    await r.edit(position=base - i, reason=f"Sort by {interaction.user}")
+                except Exception:
+                    pass
+            await interaction.followup.send("✅", ephemeral=True)
+
+    def _resolve_role(self, guild, token):
+        if not token:
+            return None
+        t = token.strip()
+        m = re.fullmatch(r'<@&(\d+)>', t)
+        if m:
+            return guild.get_role(int(m.group(1)))
+        if t.isdigit():
+            return guild.get_role(int(t))
+        return None
+
+    def _resolve_members(self, guild, users_arg):
+        out = []
+        for tok in users_arg.split(','):
+            t = tok.strip()
+            if not t:
+                continue
+            m = re.fullmatch(r'<@!?(\d+)>', t)
+            if m:
+                mem = guild.get_member(int(m.group(1)))
+                if mem:
+                    out.append(mem)
+                continue
+            if t.isdigit():
+                mem = guild.get_member(int(t))
+                if mem:
+                    out.append(mem)
+        return out
+
+    async def handle_message(self, message, rest):
+        if not self._can(message.author):
+            await message.add_reaction('❌')
+            return True
+        if not self._bot_ok(message.guild):
+            await message.add_reaction('❌')
+            return True
+        tokens = rest.split()
+        if not tokens:
+            await message.add_reaction('❌')
+            return True
+        sub = tokens[0].lower()
+        args = tokens[1:]
+
+        if sub == 'list':
+            if not args:
+                await message.add_reaction('❌')
+                return True
+            r = self._resolve_role(message.guild, args[0])
+            if r is None:
+                await message.add_reaction('❌')
+                return True
+            members = list(r.members)
+            if not members:
+                await message.channel.send("Empty.")
+                return True
+            lines, cur = [], ""
+            for m in members:
+                piece = str(m.id) + "\n"
+                if len(cur) + len(piece) > 1900:
+                    lines.append(cur)
+                    cur = ""
+                cur += piece
+            if cur:
+                lines.append(cur)
+            for chunk in lines:
+                await message.channel.send(chunk)
+            return True
+
+        if sub == 'listm':
+            if not args:
+                await message.add_reaction('❌')
+                return True
+            r = self._resolve_role(message.guild, args[0])
+            if r is None:
+                await message.add_reaction('❌')
+                return True
+            members = list(r.members)
+            if not members:
+                await message.channel.send("Empty.")
+                return True
+            lines, cur = [], ""
+            for m in members:
+                piece = m.mention + "\n"
+                if len(cur) + len(piece) > 1900:
+                    lines.append(cur)
+                    cur = ""
+                cur += piece
+            if cur:
+                lines.append(cur)
+            for chunk in lines:
+                await message.channel.send(chunk)
+            return True
+
+        if sub == 'create':
+            if not args:
+                await message.add_reaction('❌')
+                return True
+            name = " ".join(args)
+            try:
+                r = await message.guild.create_role(name=name, reason=f"Created by {message.author}")
+                await message.channel.send(f"✅ {r.id}")
+            except Exception:
+                await message.add_reaction('❌')
+            return True
+
+        if sub == 'delete':
+            if not args:
+                await message.add_reaction('❌')
+                return True
+            r = self._resolve_role(message.guild, args[0])
+            if r is None:
+                await message.add_reaction('❌')
+                return True
+            if not self.admin._is_guild_owner(message.guild, message.author.id) and not message.author.guild_permissions.administrator:
+                if message.author.top_role.position <= r.position:
+                    await message.add_reaction('❌')
+                    return True
+            try:
+                await r.delete(reason=f"Deleted by {message.author}")
+                await message.add_reaction('✅')
+            except Exception:
+                await message.add_reaction('❌')
+            return True
+
+        if sub in ('add', 'rem'):
+            if len(args) < 2:
+                await message.add_reaction('❌')
+                return True
+            r = self._resolve_role(message.guild, args[0])
+            if r is None:
+                await message.add_reaction('❌')
+                return True
+            if not self.admin._is_guild_owner(message.guild, message.author.id) and not message.author.guild_permissions.administrator:
+                if message.author.top_role.position <= r.position:
+                    await message.add_reaction('❌')
+                    return True
+            users_str = " ".join(args[1:])
+            targets = self._resolve_members(message.guild, users_str)
+            if not targets:
+                await message.add_reaction('❌')
+                return True
+            ok_any = False
+            for m in targets:
+                if not self.admin._can_act_on(message.author, m, message.guild):
+                    continue
+                try:
+                    if sub == 'add':
+                        await m.add_roles(r, reason=f"Added by {message.author}")
+                    else:
+                        await m.remove_roles(r, reason=f"Removed by {message.author}")
+                    ok_any = True
+                except Exception:
+                    pass
+            await message.add_reaction('✅' if ok_any else '❌')
+            return True
+
+        if sub == 'color':
+            if len(args) < 2:
+                await message.add_reaction('❌')
+                return True
+            r = self._resolve_role(message.guild, args[0])
+            if r is None:
+                await message.add_reaction('❌')
+                return True
+            val = _parse_hex_color(args[1])
+            if val is None:
+                await message.add_reaction('❌')
+                return True
+            if val == 0:
+                val = 1
+            if not self.admin._is_guild_owner(message.guild, message.author.id) and not message.author.guild_permissions.administrator:
+                if message.author.top_role.position <= r.position:
+                    await message.add_reaction('❌')
+                    return True
+            try:
+                await r.edit(color=discord.Color(val), reason=f"Color by {message.author}")
+                await message.add_reaction('✅')
+            except Exception:
+                await message.add_reaction('❌')
+            return True
+
+        if sub == 'sort':
+            if not args:
+                await message.add_reaction('❌')
+                return True
+            resolved = []
+            for tok in args:
+                r = self._resolve_role(message.guild, tok)
+                if r is None:
+                    await message.add_reaction('❌')
+                    return True
+                resolved.append(r)
+            if not resolved:
+                await message.add_reaction('❌')
+                return True
+            base = resolved[0].position
+            for i, r in enumerate(resolved):
+                try:
+                    await r.edit(position=base - i, reason=f"Sort by {message.author}")
+                except Exception:
+                    pass
+            await message.add_reaction('✅')
+            return True
+
+        await message.add_reaction('❌')
+        return True
 
 
 class AdminCommands:
@@ -609,54 +1576,74 @@ class AdminCommands:
             await message.add_reaction('✅')
         return True
 
-    async def _apply_lock(self, channel, reason=None):
+    async def _apply_lock(self, channel, reason=None, target=None):
         try:
-            overwrites = channel.overwrites
-            everyone = channel.guild.default_role
-            ow = overwrites.get(everyone)
-            if ow is None:
-                ow = discord.PermissionOverwrite()
-            ow.send_messages = False
-            await channel.set_permissions(everyone, overwrite=ow, reason=reason)
+            if target is None:
+                everyone = channel.guild.default_role
+                overwrites = channel.overwrites
+                ow = overwrites.get(everyone)
+                if ow is None:
+                    ow = discord.PermissionOverwrite()
+                ow.send_messages = False
+                await channel.set_permissions(everyone, overwrite=ow, reason=reason)
+            else:
+                ow = channel.overwrites_for(target)
+                ow.send_messages = False
+                await channel.set_permissions(target, overwrite=ow, reason=reason)
             return True
         except Exception:
             return False
 
-    async def _apply_open(self, channel, reason=None):
+    async def _apply_open(self, channel, reason=None, target=None):
         try:
-            overwrites = channel.overwrites
-            everyone = channel.guild.default_role
-            ow = overwrites.get(everyone)
-            if ow is None:
-                ow = discord.PermissionOverwrite()
-            ow.send_messages = None
-            await channel.set_permissions(everyone, overwrite=ow, reason=reason)
+            if target is None:
+                everyone = channel.guild.default_role
+                overwrites = channel.overwrites
+                ow = overwrites.get(everyone)
+                if ow is None:
+                    ow = discord.PermissionOverwrite()
+                ow.send_messages = None
+                await channel.set_permissions(everyone, overwrite=ow, reason=reason)
+            else:
+                ow = channel.overwrites_for(target)
+                ow.send_messages = None
+                await channel.set_permissions(target, overwrite=ow, reason=reason)
             return True
         except Exception:
             return False
 
-    async def _apply_hide(self, channel, reason=None):
+    async def _apply_hide(self, channel, reason=None, target=None):
         try:
-            overwrites = channel.overwrites
-            everyone = channel.guild.default_role
-            ow = overwrites.get(everyone)
-            if ow is None:
-                ow = discord.PermissionOverwrite()
-            ow.view_channel = False
-            await channel.set_permissions(everyone, overwrite=ow, reason=reason)
+            if target is None:
+                everyone = channel.guild.default_role
+                overwrites = channel.overwrites
+                ow = overwrites.get(everyone)
+                if ow is None:
+                    ow = discord.PermissionOverwrite()
+                ow.view_channel = False
+                await channel.set_permissions(everyone, overwrite=ow, reason=reason)
+            else:
+                ow = channel.overwrites_for(target)
+                ow.view_channel = False
+                await channel.set_permissions(target, overwrite=ow, reason=reason)
             return True
         except Exception:
             return False
 
-    async def _apply_show(self, channel, reason=None):
+    async def _apply_show(self, channel, reason=None, target=None):
         try:
-            overwrites = channel.overwrites
-            everyone = channel.guild.default_role
-            ow = overwrites.get(everyone)
-            if ow is None:
-                ow = discord.PermissionOverwrite()
-            ow.view_channel = None
-            await channel.set_permissions(everyone, overwrite=ow, reason=reason)
+            if target is None:
+                everyone = channel.guild.default_role
+                overwrites = channel.overwrites
+                ow = overwrites.get(everyone)
+                if ow is None:
+                    ow = discord.PermissionOverwrite()
+                ow.view_channel = None
+                await channel.set_permissions(everyone, overwrite=ow, reason=reason)
+            else:
+                ow = channel.overwrites_for(target)
+                ow.view_channel = None
+                await channel.set_permissions(target, overwrite=ow, reason=reason)
             return True
         except Exception:
             return False
@@ -1027,82 +2014,6 @@ class AdminCommands:
             ok = await self._apply_slowmode(target, seconds, reason)
             await interaction.followup.send("✅" if ok else "❌", ephemeral=True)
 
-        @tree.command(name="lockchannel", description="Lock channels")
-        @app_commands.describe(channels="Space-separated channel IDs (default: current)")
-        @app_commands.default_permissions(manage_channels=True)
-        async def slash_lock(interaction: discord.Interaction, channels: str = None):
-            await interaction.response.defer(ephemeral=True)
-            if not self._can_manage_channels(interaction.user):
-                await interaction.followup.send("❌ You don't have permission.", ephemeral=True)
-                return
-            if not self._bot_can(interaction.guild, 'manage_channels'):
-                await interaction.followup.send("❌ I don't have permission.", ephemeral=True)
-                return
-            targets = self._slash_channels(interaction, channels) or [interaction.channel]
-            reason = f"Locked by {interaction.user} (via bot)"
-            ok_any = False
-            for ch in targets:
-                if await self._apply_lock(ch, reason):
-                    ok_any = True
-            await interaction.followup.send("🔒" if ok_any else "❌", ephemeral=True)
-
-        @tree.command(name="openchannel", description="Open channels")
-        @app_commands.describe(channels="Space-separated channel IDs (default: current)")
-        @app_commands.default_permissions(manage_channels=True)
-        async def slash_open(interaction: discord.Interaction, channels: str = None):
-            await interaction.response.defer(ephemeral=True)
-            if not self._can_manage_channels(interaction.user):
-                await interaction.followup.send("❌ You don't have permission.", ephemeral=True)
-                return
-            if not self._bot_can(interaction.guild, 'manage_channels'):
-                await interaction.followup.send("❌ I don't have permission.", ephemeral=True)
-                return
-            targets = self._slash_channels(interaction, channels) or [interaction.channel]
-            reason = f"Opened by {interaction.user} (via bot)"
-            ok_any = False
-            for ch in targets:
-                if await self._apply_open(ch, reason):
-                    ok_any = True
-            await interaction.followup.send("🔓" if ok_any else "❌", ephemeral=True)
-
-        @tree.command(name="hidechannel", description="Hide channels")
-        @app_commands.describe(channels="Space-separated channel IDs (default: current)")
-        @app_commands.default_permissions(manage_channels=True)
-        async def slash_hide(interaction: discord.Interaction, channels: str = None):
-            await interaction.response.defer(ephemeral=True)
-            if not self._can_manage_channels(interaction.user):
-                await interaction.followup.send("❌ You don't have permission.", ephemeral=True)
-                return
-            if not self._bot_can(interaction.guild, 'manage_channels'):
-                await interaction.followup.send("❌ I don't have permission.", ephemeral=True)
-                return
-            targets = self._slash_channels(interaction, channels) or [interaction.channel]
-            reason = f"Hidden by {interaction.user} (via bot)"
-            ok_any = False
-            for ch in targets:
-                if await self._apply_hide(ch, reason):
-                    ok_any = True
-            await interaction.followup.send("🔒" if ok_any else "❌", ephemeral=True)
-
-        @tree.command(name="showchannel", description="Show channels")
-        @app_commands.describe(channels="Space-separated channel IDs (default: current)")
-        @app_commands.default_permissions(manage_channels=True)
-        async def slash_show(interaction: discord.Interaction, channels: str = None):
-            await interaction.response.defer(ephemeral=True)
-            if not self._can_manage_channels(interaction.user):
-                await interaction.followup.send("❌ You don't have permission.", ephemeral=True)
-                return
-            if not self._bot_can(interaction.guild, 'manage_channels'):
-                await interaction.followup.send("❌ I don't have permission.", ephemeral=True)
-                return
-            targets = self._slash_channels(interaction, channels) or [interaction.channel]
-            reason = f"Shown by {interaction.user} (via bot)"
-            ok_any = False
-            for ch in targets:
-                if await self._apply_show(ch, reason):
-                    ok_any = True
-            await interaction.followup.send("🔓" if ok_any else "❌", ephemeral=True)
-
         @tree.command(name="cloneset", description="Copy overwrites from a channel to the current one, or from current channel to its category")
         @app_commands.describe(source="Source channel ID, or 'category'/'cat' to copy current channel's overwrites to its category")
         @app_commands.default_permissions(manage_channels=True)
@@ -1114,10 +2025,8 @@ class AdminCommands:
             if not self._bot_can(interaction.guild, 'manage_channels'):
                 await interaction.followup.send("❌ I don't have permission.", ephemeral=True)
                 return
-
             reason = f"Cloneset by {interaction.user} (via bot)"
             src_low = (source or "").strip().lower()
-
             if src_low in ("category", "cat"):
                 current = interaction.channel
                 if not isinstance(current, discord.TextChannel) or current.category is None:
@@ -1126,7 +2035,6 @@ class AdminCommands:
                 ok = await self._apply_clone_category(current, current.category, reason)
                 await interaction.followup.send("✅" if ok else "❌", ephemeral=True)
                 return
-
             try:
                 src = interaction.guild.get_channel(int(source))
             except Exception:
@@ -1136,23 +2044,6 @@ class AdminCommands:
                 return
             ok = await self._apply_clone(src, interaction.channel, reason)
             await interaction.followup.send("✅" if ok else "❌", ephemeral=True)
-
-        @tree.command(name="renamechannel", description="Rename the current channel")
-        @app_commands.describe(name="New name")
-        @app_commands.default_permissions(manage_channels=True)
-        async def slash_rename(interaction: discord.Interaction, name: str):
-            await interaction.response.defer(ephemeral=True)
-            if not self._can_manage_channels(interaction.user):
-                await interaction.followup.send("❌ You don't have permission.", ephemeral=True)
-                return
-            if not self._bot_can(interaction.guild, 'manage_channels'):
-                await interaction.followup.send("❌ I don't have permission.", ephemeral=True)
-                return
-            try:
-                await interaction.channel.edit(name=name, reason=f"Renamed by {interaction.user} (via bot)")
-                await interaction.followup.send("✅", ephemeral=True)
-            except Exception:
-                await interaction.followup.send("❌", ephemeral=True)
 
         @tree.command(name="purge", description="Delete the last N messages")
         @app_commands.describe(amount="Number of messages (1-100)")
@@ -1551,7 +2442,6 @@ class AdminCommands:
             if parsed_color is None:
                 await interaction.response.send_message("❌ Invalid color. Use 000000-FFFFFF.", ephemeral=True)
                 return
-
             edit_target = None
             if edit:
                 edit_target = await self._resolve_edit_target(interaction, edit)
@@ -1561,7 +2451,6 @@ class AdminCommands:
                 if edit_target.author.id != self.bot.user.id:
                     await interaction.response.send_message("❌ I can only edit my own messages.", ephemeral=True)
                     return
-
             target = interaction.channel
             if channel:
                 try:
@@ -1571,14 +2460,12 @@ class AdminCommands:
                 if target is None or not isinstance(target, discord.TextChannel):
                     await interaction.response.send_message("❌ Invalid channel ID.", ephemeral=True)
                     return
-
             style_value = button_style.value if button_style else "primary"
             emoji_value = button_emoji.strip() if button_emoji else None
             pos = (pic_pos or "thumbnail").strip().lower()
             if pos not in ("thumbnail", "image"):
                 await interaction.response.send_message("❌ pic_pos must be 'thumbnail' or 'image'.", ephemeral=True)
                 return
-
             role_labels = []
             if (role_text or role_id) and not text_only:
                 texts = _split_quoted(role_text) if role_text else []
@@ -1616,7 +2503,6 @@ class AdminCommands:
                         await interaction.response.send_message(f"❌ Role {role.name} is managed by an integration.", ephemeral=True)
                         return
                     role_labels.append((role, label))
-
             modal = SendEmbModal(parsed_color, target, role_labels, style_value, emoji_value, pic_url, pos, edit_target, text_only)
             await interaction.response.send_modal(modal)
 
@@ -1646,24 +2532,19 @@ class AdminCommands:
                 if target is None or not isinstance(target, discord.TextChannel):
                     await interaction.followup.send("❌ Invalid channel ID.", ephemeral=True)
                     return
-
             can_anon = self._can_manage_messages(interaction.user)
             use_anon = bool(anon) and can_anon
-
             content = text or ""
             file_list = []
             if files is not None:
                 file_list.append(await files.to_file())
             if links:
                 content = (content + "\n" + links).strip()
-
             if not content and not file_list:
                 await interaction.followup.send("❌ Nothing to send.", ephemeral=True)
                 return
-
             if not use_anon:
                 content = (content + f"\nSended by {interaction.user.mention}").strip()
-
             try:
                 await target.send(content=content or None, files=file_list)
             except Exception:
@@ -1696,18 +2577,14 @@ class AdminCommands:
         normalized = _normalize(stripped)
         if not normalized:
             return False
-
         if normalized.startswith('getreacts'):
             rest = stripped[stripped.lower().index('getreacts') + len('getreacts'):].strip()
             return await self._handle_getreacts(message, rest)
-
         if message.guild is None:
             return False
-
         bl_level = self._check_blacklist(message)
         if bl_level is not None:
             await self._apply_blacklist_action(message, bl_level)
-
         if normalized.startswith('blacklist'):
             if not self._can_manage_messages(message.author):
                 await message.add_reaction('❌')
@@ -1750,7 +2627,6 @@ class AdminCommands:
                 return True
             await message.add_reaction('❌')
             return True
-
         if normalized.startswith('userinfo'):
             user = self._resolve_user(message)
             try:
@@ -1758,18 +2634,15 @@ class AdminCommands:
             except Exception:
                 await message.add_reaction('❌')
             return True
-
         if normalized.startswith('invite'):
             rest = normalized[len('invite'):].strip()
             if rest in ('help', '?', '-h', '--help'):
                 await message.channel.send(embed=self._invite_help_embed())
                 return True
             return await self._send_invite(message, rest)
-
         if normalized.startswith('nick'):
             rest = stripped[stripped.lower().index('nick') + 4:].strip()
             return await self._handle_nick(message, rest)
-
         if normalized.startswith('slowmode'):
             rest = normalized[len('slowmode'):].strip()
             if not rest or not rest.isdigit():
@@ -1789,42 +2662,6 @@ class AdminCommands:
             ok = await self._apply_slowmode(message.channel, seconds, reason)
             await message.add_reaction('✅' if ok else '❌')
             return True
-
-        for cmd, action, emoji in (
-            ('lockchannel', self._apply_lock, '🔒'),
-            ('openchannel', self._apply_open, '🔓'),
-            ('hidechannel', self._apply_hide, '🔒'),
-            ('showchannel', self._apply_show, '🔓'),
-        ):
-            if normalized.startswith(cmd):
-                if not self._can_manage_channels(message.author):
-                    await message.add_reaction('❌')
-                    return True
-                if not self._bot_can(message.guild, 'manage_channels'):
-                    await message.add_reaction('❌')
-                    return True
-                rest = normalized[len(cmd):].strip()
-                ids = self._extract_ids(rest)
-                if ids:
-                    channels = []
-                    for cid in ids:
-                        ch = message.guild.get_channel(cid)
-                        if ch is not None and isinstance(ch, discord.TextChannel):
-                            channels.append(ch)
-                else:
-                    channels = [message.channel]
-                if not channels:
-                    await message.add_reaction('❌')
-                    return True
-                reason = f"{cmd} by {message.author} (via bot)"
-                ok_any = False
-                for ch in channels:
-                    ok = await action(ch, reason)
-                    if ok:
-                        ok_any = True
-                await message.add_reaction(emoji if ok_any else '❌')
-                return True
-
         if normalized.startswith('cloneset'):
             if not self._can_manage_channels(message.author):
                 await message.add_reaction('❌')
@@ -1853,25 +2690,6 @@ class AdminCommands:
             ok = await self._apply_clone(source, message.channel, reason)
             await message.add_reaction('✅' if ok else '❌')
             return True
-
-        if normalized.startswith('renamechannel'):
-            rest = stripped[stripped.lower().index('renamechannel') + len('renamechannel'):].strip()
-            if not rest:
-                await message.add_reaction('❌')
-                return True
-            if not self._can_manage_channels(message.author):
-                await message.add_reaction('❌')
-                return True
-            if not self._bot_can(message.guild, 'manage_channels'):
-                await message.add_reaction('❌')
-                return True
-            try:
-                await message.channel.edit(name=rest, reason=f"Renamed by {message.author} (via bot)")
-                await message.add_reaction('✅')
-            except Exception:
-                await message.add_reaction('❌')
-            return True
-
         if normalized.startswith('purge'):
             if not self._can_manage_messages(message.author):
                 await message.add_reaction('❌')
@@ -1951,7 +2769,6 @@ class AdminCommands:
                 except Exception:
                     pass
                 return True
-
         if normalized.startswith('pin'):
             if not self._can_manage_messages(message.author):
                 await message.add_reaction('❌')
@@ -1973,7 +2790,6 @@ class AdminCommands:
             except Exception:
                 await message.add_reaction('❌')
             return True
-
         if normalized.startswith('kick'):
             if not self._can_moderate(message.author, 'kick_members'):
                 await message.add_reaction('❌')
@@ -1994,7 +2810,6 @@ class AdminCommands:
                     ok_any = True
             await message.add_reaction('✅' if ok_any else '❌')
             return True
-
         if normalized.startswith('ban'):
             if not self._can_moderate(message.author, 'ban_members'):
                 await message.add_reaction('❌')
@@ -2015,7 +2830,6 @@ class AdminCommands:
                     ok_any = True
             await message.add_reaction('✅' if ok_any else '❌')
             return True
-
         if normalized.startswith('mute'):
             if not self._can_moderate(message.author, 'moderate_members'):
                 await message.add_reaction('❌')
@@ -2047,7 +2861,6 @@ class AdminCommands:
                     ok_any = True
             await message.add_reaction('✅' if ok_any else '❌')
             return True
-
         if normalized.startswith('unmute'):
             if not self._can_moderate(message.author, 'moderate_members'):
                 await message.add_reaction('❌')
@@ -2068,7 +2881,6 @@ class AdminCommands:
                     ok_any = True
             await message.add_reaction('✅' if ok_any else '❌')
             return True
-
         if normalized.startswith('unban'):
             if not self._can_moderate(message.author, 'ban_members'):
                 await message.add_reaction('❌')
@@ -2088,5 +2900,4 @@ class AdminCommands:
                     ok_any = True
             await message.add_reaction('✅' if ok_any else '❌')
             return True
-
         return False
