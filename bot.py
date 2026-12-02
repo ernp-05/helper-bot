@@ -45,7 +45,12 @@ create_list = CreateList(client, tree)
 create_list.create_list()
 
 json_cmd = JsonCommands(client, tree)
-admin_cmd = AdminCommands(client, tree)
+
+actions = Actions(client)
+admin_cmd = AdminCommands(tree, actions)
+channel_cmd = ChannelCommands(tree, actions)
+role_cmd = RoleCommands(tree, actions)
+
 misc_cmd = MiscCommands(client, tree)
 dice_game = DiceGame(client, tree)
 ttt_cmd = TicTacToeCommands(client, tree)
@@ -59,12 +64,22 @@ async def on_message(message: discord.Message):
     if message.author == client.user:
         return
     if message.guild is not None and message.content:
-        bl_level = admin_cmd._check_blacklist(message)
+        bl_level = actions.check_blacklist(message)
         if bl_level is not None:
-            await admin_cmd._apply_blacklist_action(message, bl_level)
+            await actions.apply_blacklist_action(message, bl_level)
             return
     if await admin_cmd.handle_message(message):
         return
+    if message.content and message.content.startswith('!'):
+        stripped = message.content.strip()
+        rest = stripped[1:].strip()
+        low = rest.lower()
+        if low.startswith('channel'):
+            if await channel_cmd.handle_message(message, rest[len('channel'):].strip()):
+                return
+        if low.startswith('role'):
+            if await role_cmd.handle_message(message, rest[len('role'):].strip()):
+                return
     if await misc_cmd.handle_message(message):
         return
     if await create_list.handle_message(message):
@@ -93,6 +108,7 @@ async def on_member_remove(member: discord.Member):
 
 @client.event
 async def on_ready():
+    client.add_dynamic_items(DynamicRoleButton)
     await tree.sync()
     for guild in client.guilds:
         await welcome_system.cache_guild_invites(guild)
