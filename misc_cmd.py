@@ -39,7 +39,11 @@ class MiscCommands:
         return message.author
 
     def _admin_roles(self, guild):
-        return [r for r in guild.roles if r.permissions.ban_members and not r.is_default()]
+        return [
+            r for r in guild.roles
+            if (r.permissions.administrator or r.permissions.ban_members)
+            and not r.is_default()
+        ]
 
     def _mod_roles(self, guild, exclude_ids=None):
         exclude_ids = exclude_ids or set()
