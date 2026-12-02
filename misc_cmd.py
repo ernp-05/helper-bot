@@ -2,7 +2,7 @@ import random
 import re
 import discord
 from discord import app_commands
-
+import math
 
 class MiscCommands:
     def __init__(self, bot, tree):
@@ -152,6 +152,20 @@ class MiscCommands:
 
         return embeds
 
+    def _build_count_text(self, start, end):
+        return " ".join(str(n) for n in range(start, end + 1))
+
+    def _is_owner_or_admin(self, user, guild):
+        if user is None:
+            return False
+        if guild is None:
+            return False
+        if user.id == guild.owner_id:
+            return True
+        if isinstance(user, discord.Member):
+            return user.guild_permissions.administrator
+        return False
+
     def _setup_slash(self):
         @self.tree.command(name="alea", description="Random number")
         @app_commands.describe(input="N or N-M")
@@ -195,6 +209,48 @@ class MiscCommands:
                 await interaction.followup.send(f"❌ HTTP {e.status}: {str(e.text)[:1900]}")
             except Exception as e:
                 await interaction.followup.send(f"❌ {type(e).__name__}: {str(e)[:1900]}")
+
+        @self.tree.command(name="count", description="Count from a number to another")
+        @app_commands.describe(
+            start="Start number",
+            end="End number (>= start)"
+        )
+        async def slash_count(interaction: discord.Interaction, start: int, end: int):
+            await interaction.response.defer(ephemeral=False)
+
+            if end < start:
+                await interaction.followup.send("❌ End must be >= start")
+                return
+
+            text = self._build_count_text(start, end)
+
+            if len(text) > 4096:
+                await interaction.followup.send("Too long")
+                return
+
+            embed = discord.Embed(
+                title=f"Count {start} → {end}",
+                description=text,
+                color=0x5865F2
+            )
+            embed.set_footer(text=f"Total numbers: {end - start + 1}")
+            await interaction.followup.send(embed=embed)
+
+        @self.tree.command(name="math", description="Evaluate a Python math expression (owner/admin only)")
+        @app_commands.describe(expression="Python expression to evaluate")
+        async def slash_math(interaction: discord.Interaction, expression: str):
+            if interaction.guild is None or not self._is_owner_or_admin(interaction.user, interaction.guild):
+                await interaction.response.send_message("❌ Only the server owner or admins can use this.", ephemeral=True)
+                return
+            await interaction.response.defer(ephemeral=False)
+            try:
+                result = eval(expression)
+                await interaction.followup.send(f"`{expression}` = `{result}`")
+            except Exception as e:
+                await interaction.followup.send(f"❌ {type(e).__name__}: {str(e)[:1900]}")
+
+        async def math_autocomplete(interaction: discord.Interaction, current: str):
+            return []
 
         user_group = app_commands.Group(name="user", description="User info commands")
 
@@ -274,6 +330,9 @@ class MiscCommands:
                 await interaction.followup.send(f"❌ {type(e).__name__}: {str(e)[:1900]}")
 
         self.tree.add_command(user_group)
+
+        async def on_app_command_completion(interaction: discord.Interaction, command: app_commands.Command):
+            pass
 
     async def handle_message(self, message):
         content = message.content.strip()
@@ -420,6 +479,50 @@ class MiscCommands:
                     await message.channel.send(embed=embed)
             except discord.HTTPException as e:
                 await message.channel.send(f"❌ HTTP {e.status}: {str(e.text)[:1900]}")
+            except Exception as e:
+                await message.channel.send(f"❌ {type(e).__name__}: {str(e)[:1900]}")
+            return True
+
+        if lower.startswith('!count'):
+            rest = content[len('!count'):].strip()
+            m = re.match(r'^(\d+)\s+(\d+)$', rest)
+            if not m:
+                await message.channel.send("❌ Invalid format. Use `!count N M`")
+                return True
+
+            start = int(m.group(1))
+            end = int(m.group(2))
+
+            if end < start:
+                await message.channel.send("❌ End must be >= start")
+                return True
+
+            text = self._build_count_text(start, end)
+
+            if len(text) > 4096:
+                await message.channel.send("Too long")
+                return True
+
+            embed = discord.Embed(
+                title=f"Count {start} → {end}",
+                description=text,
+                color=0x5865F2
+            )
+            embed.set_footer(text=f"Total numbers: {end - start + 1}")
+            await message.channel.send(embed=embed)
+            return True
+
+        if lower.startswith('!math'):
+            if not self._is_owner_or_admin(message.author, message.guild):
+                await message.channel.send("❌ Only the server owner or admins can use this.")
+                return True
+            expression = content[len('!math'):].strip()
+            if not expression:
+                await message.channel.send("❌ No expression provided.")
+                return True
+            try:
+                result = eval(expression)
+                await message.channel.send(f"`{expression}` = `{result}`")
             except Exception as e:
                 await message.channel.send(f"❌ {type(e).__name__}: {str(e)[:1900]}")
             return True
