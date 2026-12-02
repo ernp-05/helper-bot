@@ -5,7 +5,7 @@ from discord import app_commands
 from flask import Flask, redirect
 from list_cmd import CreateList
 from json_cmd import JsonCommands
-from admin_cmd import AdminCommands
+from admin_cmd import Actions, ChannelCommands, RoleCommands, AdminCommands, DynamicRoleButton
 from misc_cmd import MiscCommands
 from minigames.dice_game import DiceGame
 from minigames.tictactoe import TicTacToeCommands
