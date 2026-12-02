@@ -96,8 +96,8 @@ class MiscCommands:
         first_lines = []
         if description:
             first_lines.append(f"📝 {description}")
-        first_lines.append(f"👑 Guild Owner: {owner_text}")
-        first_lines.append(f"📆 Guild Creation: {created_fmt}")
+        first_lines.append(f"👑 Server Owner: {owner_text}")
+        first_lines.append(f"📆 Server Creation: {created_fmt}")
 
         roles_value = (
             f"Total Roles: {len(guild.roles)}\n"
