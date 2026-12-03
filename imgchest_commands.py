@@ -6,36 +6,59 @@ from datetime import datetime
 user_apis = {}
 
 class UploadModal(discord.ui.Modal, title="Upload Images to ImgChest"):
-    def __init__(self, api_key: str, title: str = None, privacy: str = "hidden", nsfw: bool = False):
+    def __init__(self, api_key: str, privacy: str = "hidden", nsfw: bool = False):
         super().__init__()
         self.api_key = api_key
-        self.post_title = title
         self.privacy = privacy
         self.nsfw = nsfw
-        self.pics = discord.ui.Label(
-            text="Images (up to 10)",
-            component=discord.ui.FileUpload(
-                custom_id="pics",
-                min_values=1,
-                max_values=10,
-                required=True
+        self.post_title = discord.ui.Label(
+            text="Post Title",
+            component=discord.ui.TextInput(
+                custom_id="title",
+                placeholder="Enter a title for your post (No needed)",
+                required=False,
+                max_length=100
             )
         )
-        self.add_item(self.pics)
+        self.pics1 = discord.ui.Label(
+            text="Images (1-10)",
+            component=discord.ui.FileUpload(
+                custom_id="pics1",
+                min_values=0,
+                max_values=10,
+                required=False
+            )
+        )
+        self.pics2 = discord.ui.Label(
+            text="More Images (11-20)",
+            component=discord.ui.FileUpload(
+                custom_id="pics2",
+                min_values=0,
+                max_values=10,
+                required=False
+            )
+        )
+        self.add_item(self.post_title)
+        self.add_item(self.pics1)
+        self.add_item(self.pics2)
 
     async def on_submit(self, interaction: discord.Interaction):
         await interaction.response.defer(ephemeral=True)
 
-        files = self.pics.component.values
+        files = list(self.pics1.component.values or []) + list(self.pics2.component.values or [])
         if not files:
             await interaction.followup.send("❌ No images were selected.", ephemeral=True)
+            return
+        if len(files) > 20:
+            await interaction.followup.send("❌ You can upload a maximum of 20 images per request.", ephemeral=True)
             return
 
         url = "https://api.imgchest.com/v1/post"
         headers = {"Authorization": f"Bearer {self.api_key}"}
         form = aiohttp.FormData()
-        if self.post_title:
-            form.add_field("title", self.post_title)
+        title_value = self.post_title.component.value
+        if title_value:
+            form.add_field("title", title_value)
         form.add_field("privacy", self.privacy)
         form.add_field("nsfw", "true" if self.nsfw else "false")
 
@@ -68,6 +91,7 @@ class UploadModal(discord.ui.Modal, title="Upload Images to ImgChest"):
         post_title = post_data.get("title") or "Untitled"
         delete_url = post_data.get("delete_url", "Not available")
         images = post_data.get("images", [])
+        post_link = f"https://imgchest.com/p/{post_id}"
 
         image_links = [img.get("link") for img in images if img.get("link")]
 
@@ -78,7 +102,7 @@ class UploadModal(discord.ui.Modal, title="Upload Images to ImgChest"):
 
         embed.add_field(
             name="🆔 Post ID",
-            value=f"`{post_id}`",
+            value=f"`{post_id}`\n{post_link}",
             inline=False
         )
 
@@ -119,7 +143,41 @@ class UploadModal(discord.ui.Modal, title="Upload Images to ImgChest"):
 
         embed.set_footer(text=footer_text)
 
-        await interaction.followup.send(embed=embed, ephemeral=True)
+        view = discord.ui.View()
+        view.add_item(discord.ui.Button(
+            label="Open Post",
+            style=discord.ButtonStyle.link,
+            url=post_link,
+            emoji="🔗"
+        ))
+        view.add_item(DMButton(embed=embed, view=view))
+
+        await interaction.followup.send(embed=embed, view=view, ephemeral=True)
+
+
+class DMButton(discord.ui.Button):
+    def __init__(self, embed: discord.Embed, view: discord.ui.View):
+        super().__init__(
+            style=discord.ButtonStyle.secondary,
+            label="Send to DM",
+            emoji="✉️"
+        )
+        self.embed_to_send = embed
+        self.view_to_send = view
+
+    async def callback(self, interaction: discord.Interaction):
+        try:
+            dm_view = discord.ui.View()
+            dm_view.add_item(discord.ui.Button(
+                label="Open Post",
+                style=discord.ButtonStyle.link,
+                url=self.view_to_send.children[0].url,
+                emoji="🔗"
+            ))
+            await interaction.user.send(embed=self.embed_to_send, view=dm_view)
+            await interaction.response.send_message("✅ Sent to your DMs.", ephemeral=True)
+        except discord.Forbidden:
+            await interaction.response.send_message("❌ I can't DM you. Please enable DMs from server members.", ephemeral=True)
 
 
 class ImgChestCommands:
@@ -135,7 +193,6 @@ class ImgChestCommands:
         @app_commands.describe(
             api_key="Your ImgChest API Key",
             save_api="Save this API Key for future uploads",
-            title="Post title",
             privacy="Post privacy",
             nsfw="Mark as NSFW"
         )
@@ -148,7 +205,6 @@ class ImgChestCommands:
             interaction: discord.Interaction,
             api_key: str = None,
             save_api: bool = False,
-            title: str = None,
             privacy: str = "hidden",
             nsfw: bool = False
         ):
@@ -166,7 +222,6 @@ class ImgChestCommands:
 
             modal = UploadModal(
                 api_key=final_api,
-                title=title,
                 privacy=privacy,
                 nsfw=nsfw
             )
