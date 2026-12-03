@@ -10,9 +10,16 @@ def is_nsfw_channel(channel) -> bool:
     if channel is None:
         return False
     if isinstance(channel, discord.Thread):
-        parent = channel.parent
-        return bool(parent and getattr(parent, "is_nsfw", lambda: False)())
-    return bool(getattr(channel, "is_nsfw", lambda: False)())
+        return channel.parent is not None and getattr(channel.parent, "is_nsfw", lambda: False)()
+    return getattr(channel, "is_nsfw", lambda: False)()
+
+
+def should_block_nsfw(channel, post_nsfw: bool) -> bool)
+    if not post_nsfw:
+        return False
+    if not isinstance(channel, (discord.TextChannel, discord.Thread)):
+        return False
+    return not is_nsfw_channel(channel)
 
 
 class PrevButton(discord.ui.Button):
@@ -114,14 +121,14 @@ class UploadModal(discord.ui.Modal, title="Upload Images to ImgChest"):
         self.add_item(self.pics2)
 
     async def on_submit(self, interaction: discord.Interaction):
-        await interaction.response.defer(ephemeral=True)
+        await interaction.response.defer()
 
         files = list(self.pics1.component.values or []) + list(self.pics2.component.values or [])
         if not files:
-            await interaction.followup.send("❌ No images were selected.", ephemeral=True)
+            await interaction.followup.send("❌ No images were selected.")
             return
         if len(files) > 20:
-            await interaction.followup.send("❌ You can upload a maximum of 20 images per request.", ephemeral=True)
+            await interaction.followup.send("❌ You can upload a maximum of 20 images per request.")
             return
 
         url = "https://api.imgchest.com/v1/post"
@@ -148,13 +155,12 @@ class UploadModal(discord.ui.Modal, title="Upload Images to ImgChest"):
                     if resp.status != 200:
                         error_text = await resp.text()
                         await interaction.followup.send(
-                            f"❌ API error ({resp.status}): {error_text[:500]}",
-                            ephemeral=True
+                            f"❌ API error ({resp.status}): {error_text[:500]}"
                         )
                         return
                     data = await resp.json()
             except Exception as e:
-                await interaction.followup.send(f"❌ Connection error: {str(e)}", ephemeral=True)
+                await interaction.followup.send(f"❌ Connection error: {str(e)}")
                 return
 
         post_data = data.get("data", {})
@@ -223,14 +229,19 @@ class UploadModal(discord.ui.Modal, title="Upload Images to ImgChest"):
         ))
         view.add_item(DMButton(embed=embed, post_link=post_link))
 
-        await interaction.followup.send(embed=embed, view=view, ephemeral=True)
+        if should_block_nsfw(interaction.channel, self.nsfw):
+            await interaction.followup.send("🚫")
+            return
+
+        await interaction.followup.send(embed=embed, view=view)
 
 
 class AddImagesModal(discord.ui.Modal, title="Add Images to ImgChest Post"):
-    def __init__(self, api_key: str, post_id: str):
+    def __init__(self, api_key: str, post_id: str, post_nsfw: bool = False):
         super().__init__()
         self.api_key = api_key
         self.post_id = post_id
+        self.post_nsfw = post_nsfw
         self.pics1 = discord.ui.Label(
             text="Images (1-10)",
             component=discord.ui.FileUpload(
@@ -253,14 +264,14 @@ class AddImagesModal(discord.ui.Modal, title="Add Images to ImgChest Post"):
         self.add_item(self.pics2)
 
     async def on_submit(self, interaction: discord.Interaction):
-        await interaction.response.defer(ephemeral=True)
+        await interaction.response.defer()
 
         files = list(self.pics1.component.values or []) + list(self.pics2.component.values or [])
         if not files:
-            await interaction.followup.send("❌ No images were selected.", ephemeral=True)
+            await interaction.followup.send("❌ No images were selected.")
             return
         if len(files) > 20:
-            await interaction.followup.send("❌ You can add a maximum of 20 images per request.", ephemeral=True)
+            await interaction.followup.send("❌ You can add a maximum of 20 images per request.")
             return
 
         url = f"https://api.imgchest.com/v1/post/{self.post_id}/add"
@@ -282,13 +293,12 @@ class AddImagesModal(discord.ui.Modal, title="Add Images to ImgChest Post"):
                     if resp.status != 200:
                         error_text = await resp.text()
                         await interaction.followup.send(
-                            f"❌ API error ({resp.status}): {error_text[:500]}",
-                            ephemeral=True
+                            f"❌ API error ({resp.status}): {error_text[:500]}"
                         )
                         return
                     data = await resp.json()
             except Exception as e:
-                await interaction.followup.send(f"❌ Connection error: {str(e)}", ephemeral=True)
+                await interaction.followup.send(f"❌ Connection error: {str(e)}")
                 return
 
         post_data = data.get("data", {})
@@ -312,7 +322,11 @@ class AddImagesModal(discord.ui.Modal, title="Add Images to ImgChest Post"):
             emoji="🔗"
         ))
 
-        await interaction.followup.send(embed=embed, view=view, ephemeral=True)
+        if should_block_nsfw(interaction.channel, self.post_nsfw):
+            await interaction.followup.send("🚫")
+            return
+
+        await interaction.followup.send(embed=embed, view=view)
 
 
 class DMButton(discord.ui.Button):
@@ -335,9 +349,9 @@ class DMButton(discord.ui.Button):
                 emoji="🔗"
             ))
             await interaction.user.send(embed=self.embed_to_send, view=dm_view)
-            await interaction.response.send_message("✅ Sent to your DMs.", ephemeral=True)
+            await interaction.response.send_message("✅ Sent to your DMs.")
         except discord.Forbidden:
-            await interaction.response.send_message("❌ I can't DM you. Please enable DMs from server members.", ephemeral=True)
+            await interaction.response.send_message("❌ I can't DM you. Please enable DMs from server members.")
 
 
 class EditModal(discord.ui.Modal, title="Edit ImgChest Post"):
@@ -380,7 +394,7 @@ class EditModal(discord.ui.Modal, title="Edit ImgChest Post"):
         self.add_item(self.nsfw_input)
 
     async def on_submit(self, interaction: discord.Interaction):
-        await interaction.response.defer(ephemeral=True)
+        await interaction.response.defer()
 
         form = aiohttp.FormData()
         title_val = self.title_input.component.value
@@ -403,13 +417,12 @@ class EditModal(discord.ui.Modal, title="Edit ImgChest Post"):
                     if resp.status != 200:
                         error_text = await resp.text()
                         await interaction.followup.send(
-                            f"❌ API error ({resp.status}): {error_text[:500]}",
-                            ephemeral=True
+                            f"❌ API error ({resp.status}): {error_text[:500]}"
                         )
                         return
                     data = await resp.json()
             except Exception as e:
-                await interaction.followup.send(f"❌ Connection error: {str(e)}", ephemeral=True)
+                await interaction.followup.send(f"❌ Connection error: {str(e)}")
                 return
 
         post_data = data.get("data", {})
@@ -433,58 +446,11 @@ class EditModal(discord.ui.Modal, title="Edit ImgChest Post"):
             emoji="🔗"
         ))
 
-        await interaction.followup.send(embed=embed, view=view, ephemeral=True)
+        if should_block_nsfw(interaction.channel, bool(post_data.get("nsfw"))):
+            await interaction.followup.send("🚫")
+            return
 
-
-class FileDescriptionModal(discord.ui.Modal, title="Edit File Description"):
-    def __init__(self, api_key: str, file_id: str, current: str = ""):
-        super().__init__()
-        self.api_key = api_key
-        self.file_id = file_id
-        self.desc_input = discord.ui.Label(
-            text="Description",
-            component=discord.ui.TextInput(
-                custom_id="file_desc",
-                placeholder="Enter a description for this file",
-                required=False,
-                max_length=1000,
-                default=current or ""
-            )
-        )
-        self.add_item(self.desc_input)
-
-    async def on_submit(self, interaction: discord.Interaction):
-        await interaction.response.defer(ephemeral=True)
-
-        form = aiohttp.FormData()
-        form.add_field("description", self.desc_input.component.value or "")
-
-        url = f"https://api.imgchest.com/v1/file/{self.file_id}"
-        headers = {"Authorization": f"Bearer {self.api_key}"}
-
-        async with aiohttp.ClientSession() as session:
-            try:
-                async with session.patch(url, headers=headers, data=form) as resp:
-                    if resp.status != 200:
-                        error_text = await resp.text()
-                        await interaction.followup.send(
-                            f"❌ API error ({resp.status}): {error_text[:500]}",
-                            ephemeral=True
-                        )
-                        return
-                    data = await resp.json()
-            except Exception as e:
-                await interaction.followup.send(f"❌ Connection error: {str(e)}", ephemeral=True)
-                return
-
-        embed = discord.Embed(
-            title="File Description Updated",
-            color=discord.Color.green()
-        )
-        embed.add_field(name="🆔 File ID", value=f"`{self.file_id}`", inline=False)
-        embed.add_field(name="📝 Description", value=self.desc_input.component.value or "*None*", inline=False)
-
-        await interaction.followup.send(embed=embed, ephemeral=True)
+        await interaction.followup.send(embed=embed, view=view)
 
 
 class ImgChestCommands:
@@ -504,14 +470,6 @@ class ImgChestCommands:
         post_group = app_commands.Group(
             name="post",
             description="ImgChest post commands",
-            parent=imgchest_group,
-            allowed_installs=app_commands.AppInstallationType(guild=True, user=True),
-            allowed_contexts=app_commands.AppCommandContext(guild=True, dm_channel=True, private_channel=True)
-        )
-
-        file_group = app_commands.Group(
-            name="file",
-            description="ImgChest file commands",
             parent=imgchest_group,
             allowed_installs=app_commands.AppInstallationType(guild=True, user=True),
             allowed_contexts=app_commands.AppCommandContext(guild=True, dm_channel=True, private_channel=True)
@@ -545,8 +503,7 @@ class ImgChestCommands:
 
             if not final_api:
                 await interaction.response.send_message(
-                    "❌ No API Key was provided and you don't have one saved.",
-                    ephemeral=True
+                    "❌ No API Key was provided and you don't have one saved."
                 )
                 return
 
@@ -576,14 +533,13 @@ class ImgChestCommands:
             save_api: bool = False,
             preview: bool = False
         ):
-            await interaction.response.defer(ephemeral=True)
+            await interaction.response.defer()
 
             final_api = api_key or user_apis.get(interaction.user.id)
 
             if not final_api:
                 await interaction.followup.send(
-                    "❌ No API Key was provided and you don't have one saved.",
-                    ephemeral=True
+                    "❌ No API Key was provided and you don't have one saved."
                 )
                 return
 
@@ -598,24 +554,22 @@ class ImgChestCommands:
                     async with session.get(url, headers=headers) as resp:
                         if resp.status == 404:
                             await interaction.followup.send(
-                                "ID wrong or private gallery",
-                                ephemeral=True
+                                "ID wrong or private gallery"
                             )
                             return
                         if resp.status != 200:
                             error_text = await resp.text()
                             await interaction.followup.send(
-                                f"❌ API error ({resp.status}): {error_text[:500]}",
-                                ephemeral=True
+                                f"❌ API error ({resp.status}): {error_text[:500]}"
                             )
                             return
                         data = await resp.json()
                 except Exception as e:
-                    await interaction.followup.send(f"❌ Connection error: {str(e)}", ephemeral=True)
+                    await interaction.followup.send(f"❌ Connection error: {str(e)}")
                     return
 
             if data.get("message") == "Not Found!":
-                await interaction.followup.send("ID wrong or private gallery", ephemeral=True)
+                await interaction.followup.send("ID wrong or private gallery")
                 return
 
             post_data = data.get("data", {})
@@ -624,6 +578,10 @@ class ImgChestCommands:
             images = post_data.get("images", [])
             post_link = f"https://imgchest.com/p/{post_id_val}"
             post_nsfw = bool(post_data.get("nsfw"))
+
+            if should_block_nsfw(interaction.channel, post_nsfw):
+                await interaction.followup.send("🚫")
+                return
 
             image_links = [img.get("link") for img in images if img.get("link")]
 
@@ -673,30 +631,17 @@ class ImgChestCommands:
                 emoji="🔗"
             ))
 
-            force_ephemeral = post_nsfw and not is_nsfw_channel(interaction.channel)
-
-            if interaction.guild is not None and interaction.channel is not None and not force_ephemeral:
-                content = f"Requested by {interaction.user.mention} (`{interaction.user.id}`)"
-                if preview and images:
-                    viewer = ImageViewer(images, post_link, post_title, post_id_val)
-                    await interaction.channel.send(content=content, embed=viewer.get_embed(), view=viewer)
-                else:
-                    await interaction.channel.send(content=content, embed=embed, view=view)
-                await interaction.followup.send("✅ Posted in the channel.", ephemeral=True)
+            if preview and images:
+                viewer = ImageViewer(images, post_link, post_title, post_id_val)
+                await interaction.followup.send(
+                    embed=viewer.get_embed(),
+                    view=viewer
+                )
             else:
-                if preview and images:
-                    viewer = ImageViewer(images, post_link, post_title, post_id_val)
-                    await interaction.followup.send(
-                        embed=viewer.get_embed(),
-                        view=viewer,
-                        ephemeral=True
-                    )
-                else:
-                    await interaction.followup.send(
-                        embed=embed,
-                        view=view,
-                        ephemeral=True
-                    )
+                await interaction.followup.send(
+                    embed=embed,
+                    view=view
+                )
 
         @post_group.command(name="edit", description="Edit an ImgChest post you created")
         @app_commands.describe(
@@ -712,14 +657,13 @@ class ImgChestCommands:
             api_key: str = None,
             save_api: bool = False
         ):
-            await interaction.response.defer(ephemeral=True)
+            await interaction.response.defer()
 
             final_api = api_key or user_apis.get(interaction.user.id)
 
             if not final_api:
                 await interaction.followup.send(
-                    "❌ No API Key was provided and you don't have one saved.",
-                    ephemeral=True
+                    "❌ No API Key was provided and you don't have one saved."
                 )
                 return
 
@@ -733,22 +677,21 @@ class ImgChestCommands:
                 try:
                     async with session.get(url, headers=headers) as resp:
                         if resp.status == 404:
-                            await interaction.followup.send("ID wrong or private gallery", ephemeral=True)
+                            await interaction.followup.send("ID wrong or private gallery")
                             return
                         if resp.status != 200:
                             error_text = await resp.text()
                             await interaction.followup.send(
-                                f"❌ API error ({resp.status}): {error_text[:500]}",
-                                ephemeral=True
+                                f"❌ API error ({resp.status}): {error_text[:500]}"
                             )
                             return
                         data = await resp.json()
                 except Exception as e:
-                    await interaction.followup.send(f"❌ Connection error: {str(e)}", ephemeral=True)
+                    await interaction.followup.send(f"❌ Connection error: {str(e)}")
                     return
 
             if data.get("message") == "Not Found!":
-                await interaction.followup.send("ID wrong or private gallery", ephemeral=True)
+                await interaction.followup.send("ID wrong or private gallery")
                 return
 
             post_data = data.get("data", {})
@@ -773,15 +716,27 @@ class ImgChestCommands:
 
             if not final_api:
                 await interaction.response.send_message(
-                    "❌ No API Key was provided and you don't have one saved.",
-                    ephemeral=True
+                    "❌ No API Key was provided and you don't have one saved."
                 )
                 return
 
             if save_api and api_key:
                 user_apis[interaction.user.id] = api_key
 
-            modal = AddImagesModal(api_key=final_api, post_id=post_id)
+            # Obtener nsfw del post para poder bloquear correctamente
+            url = f"https://api.imgchest.com/v1/post/{post_id}"
+            headers = {"Authorization": f"Bearer {final_api}"}
+            post_nsfw = False
+            async with aiohttp.ClientSession() as session:
+                try:
+                    async with session.get(url, headers=headers) as resp:
+                        if resp.status == 200:
+                            data = await resp.json()
+                            post_nsfw = bool(data.get("data", {}).get("nsfw"))
+                except Exception:
+                    pass
+
+            modal = AddImagesModal(api_key=final_api, post_id=post_id, post_nsfw=post_nsfw)
             await interaction.response.send_modal(modal)
 
         @post_group.command(name="delete", description="Delete an ImgChest post")
@@ -800,12 +755,11 @@ class ImgChestCommands:
             api_key: str = None,
             save_api: bool = False
         ):
-            await interaction.response.defer(ephemeral=True)
+            await interaction.response.defer()
 
             if not delete_url and not post_id:
                 await interaction.followup.send(
-                    "❌ You must provide either a `delete_url` or a `post_id`.",
-                    ephemeral=True
+                    "❌ You must provide either a `delete_url` or a `post_id`."
                 )
                 return
 
@@ -819,8 +773,7 @@ class ImgChestCommands:
             if not target_url:
                 if not final_api:
                     await interaction.followup.send(
-                        "❌ To delete by ID you need an API Key.",
-                        ephemeral=True
+                        "❌ To delete by ID you need an API Key."
                     )
                     return
 
@@ -831,29 +784,27 @@ class ImgChestCommands:
                     try:
                         async with session.get(view_url, headers=headers) as resp:
                             if resp.status == 404:
-                                await interaction.followup.send("ID wrong or private gallery", ephemeral=True)
+                                await interaction.followup.send("ID wrong or private gallery")
                                 return
                             if resp.status != 200:
                                 error_text = await resp.text()
                                 await interaction.followup.send(
-                                    f"❌ API error ({resp.status}): {error_text[:500]}",
-                                    ephemeral=True
+                                    f"❌ API error ({resp.status}): {error_text[:500]}"
                                 )
                                 return
                             data = await resp.json()
                     except Exception as e:
-                        await interaction.followup.send(f"❌ Connection error: {str(e)}", ephemeral=True)
+                        await interaction.followup.send(f"❌ Connection error: {str(e)}")
                         return
 
                 if data.get("message") == "Not Found!":
-                    await interaction.followup.send("ID wrong or private gallery", ephemeral=True)
+                    await interaction.followup.send("ID wrong or private gallery")
                     return
 
                 target_url = data.get("data", {}).get("delete_url")
                 if not target_url:
                     await interaction.followup.send(
-                        "❌ Could not retrieve the delete URL. The post may be private or you don't own it.",
-                        ephemeral=True
+                        "❌ Could not retrieve the delete URL. The post may be private or you don't own it."
                     )
                     return
 
@@ -863,203 +814,13 @@ class ImgChestCommands:
                         if resp.status not in (200, 204):
                             error_text = await resp.text()
                             await interaction.followup.send(
-                                f"❌ Failed to delete ({resp.status}): {error_text[:500]}",
-                                ephemeral=True
+                                f"❌ Failed to delete ({resp.status}): {error_text[:500]}"
                             )
                             return
                 except Exception as e:
-                    await interaction.followup.send(f"❌ Connection error: {str(e)}", ephemeral=True)
+                    await interaction.followup.send(f"❌ Connection error: {str(e)}")
                     return
 
-            await interaction.followup.send("✅ Post deleted successfully.", ephemeral=True)
-
-        @file_group.command(name="info", description="Get information about a specific file")
-        @app_commands.describe(
-            file_id="The ID of the file",
-            api_key="Your ImgChest API Key",
-            save_api="Save this API Key for future uploads"
-        )
-        @app_commands.allowed_installs(guilds=True, users=True)
-        @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
-        async def file_info(
-            interaction: discord.Interaction,
-            file_id: str,
-            api_key: str = None,
-            save_api: bool = False
-        ):
-            await interaction.response.defer(ephemeral=True)
-
-            final_api = api_key or user_apis.get(interaction.user.id)
-
-            if not final_api:
-                await interaction.followup.send(
-                    "❌ No API Key was provided and you don't have one saved.",
-                    ephemeral=True
-                )
-                return
-
-            if save_api and api_key:
-                user_apis[interaction.user.id] = api_key
-
-            url = f"https://api.imgchest.com/v1/file/{file_id}"
-            headers = {"Authorization": f"Bearer {final_api}"}
-
-            async with aiohttp.ClientSession() as session:
-                try:
-                    async with session.get(url, headers=headers) as resp:
-                        if resp.status == 404:
-                            await interaction.followup.send("File not found", ephemeral=True)
-                            return
-                        if resp.status != 200:
-                            error_text = await resp.text()
-                            await interaction.followup.send(
-                                f"❌ API error ({resp.status}): {error_text[:500]}",
-                                ephemeral=True
-                            )
-                            return
-                        data = await resp.json()
-                except Exception as e:
-                    await interaction.followup.send(f"❌ Connection error: {str(e)}", ephemeral=True)
-                    return
-
-            file_data = data.get("data", {})
-            file_nsfw = bool(file_data.get("nsfw"))
-            force_ephemeral = file_nsfw and not is_nsfw_channel(interaction.channel)
-
-            embed = discord.Embed(
-                title="File Information",
-                color=discord.Color.blue()
-            )
-            embed.set_thumbnail(url=file_data.get("link"))
-            embed.add_field(name="🆔 File ID", value=f"`{file_data.get('id', 'N/A')}`", inline=False)
-            embed.add_field(name="📝 Description", value=file_data.get("description") or "*None*", inline=False)
-            embed.add_field(name="🔗 Link", value=file_data.get("link", "N/A"), inline=False)
-            embed.add_field(name="📍 Position", value=str(file_data.get("position", "N/A")), inline=True)
-
-            created_raw = file_data.get("created")
-            created_str = "Unknown"
-            if created_raw:
-                try:
-                    dt = datetime.fromisoformat(created_raw.replace("Z", "+00:00"))
-                    created_str = dt.strftime("%Y-%m-%d %H:%M:%S UTC")
-                except:
-                    created_str = str(created_raw)
-            embed.add_field(name="📅 Created", value=created_str, inline=True)
-
-            if interaction.guild is not None and interaction.channel is not None and not force_ephemeral:
-                content = f"Requested by {interaction.user.mention} (`{interaction.user.id}`)"
-                await interaction.channel.send(content=content, embed=embed)
-                await interaction.followup.send("✅ Posted in the channel.", ephemeral=True)
-            else:
-                await interaction.followup.send(embed=embed, ephemeral=True)
-
-        @file_group.command(name="description", description="Update the description of a file")
-        @app_commands.describe(
-            file_id="The ID of the file",
-            api_key="Your ImgChest API Key",
-            save_api="Save this API Key for future uploads"
-        )
-        @app_commands.allowed_installs(guilds=True, users=True)
-        @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
-        async def file_description(
-            interaction: discord.Interaction,
-            file_id: str,
-            api_key: str = None,
-            save_api: bool = False
-        ):
-            await interaction.response.defer(ephemeral=True)
-
-            final_api = api_key or user_apis.get(interaction.user.id)
-
-            if not final_api:
-                await interaction.followup.send(
-                    "❌ No API Key was provided and you don't have one saved.",
-                    ephemeral=True
-                )
-                return
-
-            if save_api and api_key:
-                user_apis[interaction.user.id] = api_key
-
-            url = f"https://api.imgchest.com/v1/file/{file_id}"
-            headers = {"Authorization": f"Bearer {final_api}"}
-
-            async with aiohttp.ClientSession() as session:
-                try:
-                    async with session.get(url, headers=headers) as resp:
-                        if resp.status == 404:
-                            await interaction.followup.send("File not found", ephemeral=True)
-                            return
-                        if resp.status != 200:
-                            error_text = await resp.text()
-                            await interaction.followup.send(
-                                f"❌ API error ({resp.status}): {error_text[:500]}",
-                                ephemeral=True
-                            )
-                            return
-                        data = await resp.json()
-                except Exception as e:
-                    await interaction.followup.send(f"❌ Connection error: {str(e)}", ephemeral=True)
-                    return
-
-            file_data = data.get("data", {})
-            modal = FileDescriptionModal(
-                api_key=final_api,
-                file_id=file_id,
-                current=file_data.get("description") or ""
-            )
-            await interaction.response.send_modal(modal)
-
-        @file_group.command(name="delete", description="Delete a file")
-        @app_commands.describe(
-            file_id="The ID of the file to delete",
-            api_key="Your ImgChest API Key",
-            save_api="Save this API Key for future uploads"
-        )
-        @app_commands.allowed_installs(guilds=True, users=True)
-        @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
-        async def file_delete(
-            interaction: discord.Interaction,
-            file_id: str,
-            api_key: str = None,
-            save_api: bool = False
-        ):
-            await interaction.response.defer(ephemeral=True)
-
-            final_api = api_key or user_apis.get(interaction.user.id)
-
-            if not final_api:
-                await interaction.followup.send(
-                    "❌ No API Key was provided and you don't have one saved.",
-                    ephemeral=True
-                )
-                return
-
-            if save_api and api_key:
-                user_apis[interaction.user.id] = api_key
-
-            url = f"https://api.imgchest.com/v1/file/{file_id}"
-            headers = {"Authorization": f"Bearer {final_api}"}
-
-            async with aiohttp.ClientSession() as session:
-                try:
-                    async with session.delete(url, headers=headers) as resp:
-                        if resp.status not in (200, 204):
-                            error_text = await resp.text()
-                            await interaction.followup.send(
-                                f"❌ Failed to delete ({resp.status}): {error_text[:500]}",
-                                ephemeral=True
-                            )
-                            return
-                except Exception as e:
-                    await interaction.followup.send(f"❌ Connection error: {str(e)}", ephemeral=True)
-                    return
-
-            embed = discord.Embed(
-                title="File Deleted",
-                description=f"✅ File `{file_id}` deleted successfully.",
-                color=discord.Color.green()
-            )
-            await interaction.followup.send(embed=embed, ephemeral=True)
+            await interaction.followup.send("✅ Post deleted successfully.")
 
         self.tree.add_command(imgchest_group)
