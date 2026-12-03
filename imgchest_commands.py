@@ -29,11 +29,12 @@ class NextButton(discord.ui.Button):
 
 
 class ImageViewer(discord.ui.View):
-    def __init__(self, images: list, post_link: str, post_title: str, page: int = 0):
+    def __init__(self, images: list, post_link: str, post_title: str, post_id: str, page: int = 0):
         super().__init__(timeout=180)
         self.images = images
         self.post_link = post_link
         self.post_title = post_title
+        self.post_id = post_id
         self.page = page
         self.update_buttons()
 
@@ -60,8 +61,9 @@ class ImageViewer(discord.ui.View):
         embed.set_image(url=img.get("link"))
         if img.get("description"):
             embed.add_field(name="Description", value=img["description"], inline=False)
-        embed.add_field(name="ID", value=f"`{img.get('id', 'N/A')}`", inline=True)
-        embed.add_field(name="Link", value=img.get("link", "N/A"), inline=True)
+        embed.add_field(name="Post ID", value=f"`{self.post_id}`", inline=True)
+        embed.add_field(name="File ID", value=f"`{img.get('id', 'N/A')}`", inline=True)
+        embed.add_field(name="Link", value=img.get("link", "N/A"), inline=False)
         return embed
 
 
@@ -643,7 +645,7 @@ class ImgChestCommands:
             force_ephemeral = post_nsfw and not is_nsfw_channel(interaction.channel)
 
             if preview and images:
-                viewer = ImageViewer(images, post_link, post_title)
+                viewer = ImageViewer(images, post_link, post_title, post_id_val)
                 await interaction.followup.send(
                     embed=viewer.get_embed(),
                     view=viewer,
