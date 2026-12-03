@@ -14,25 +14,25 @@ class ImgChestCommands:
     def register_commands(self):
         @self.tree.command(name="imgchest", description="Upload images to ImgChest and get the links")
         @app_commands.describe(
-            multimedia="The image you want to upload",
+            pics="The images you want to upload (up to 10)",
             api_key="Your ImgChest API Key",
-            guardar_api="Save this API Key for future uploads",
-            titulo="Post title",
-            privacidad="Post privacy",
+            save_api="Save this API Key for future uploads",
+            title="Post title",
+            privacy="Post privacy",
             nsfw="Mark as NSFW"
         )
-        @app_commands.choices(privacidad=[
+        @app_commands.choices(privacy=[
             app_commands.Choice(name="Hidden", value="hidden"),
             app_commands.Choice(name="Public", value="public"),
             app_commands.Choice(name="Secret", value="secret"),
         ])
         async def imgchest_cmd(
             interaction: discord.Interaction,
-            multimedia: discord.Attachment,
+            pics: discord.Attachment,
             api_key: str = None,
-            guardar_api: bool = False,
-            titulo: str = None,
-            privacidad: str = "hidden",
+            save_api: bool = False,
+            title: str = None,
+            privacy: str = "hidden",
             nsfw: bool = False
         ):
             await interaction.response.defer(ephemeral=True)
@@ -46,23 +46,33 @@ class ImgChestCommands:
                 )
                 return
 
-            if guardar_api and api_key:
+            if save_api and api_key:
                 user_apis[interaction.user.id] = api_key
+
+            attachments = [pics] if isinstance(pics, discord.Attachment) else list(pics)
+            if len(attachments) > 10:
+                await interaction.followup.send(
+                    "❌ You can upload a maximum of 10 images per request.",
+                    ephemeral=True
+                )
+                return
 
             url = "https://api.imgchest.com/v1/post"
             headers = {"Authorization": f"Bearer {final_api}"}
-            file_bytes = await multimedia.read()
             form = aiohttp.FormData()
-            if titulo:
-                form.add_field("title", titulo)
-            form.add_field("privacy", privacidad)
+            if title:
+                form.add_field("title", title)
+            form.add_field("privacy", privacy)
             form.add_field("nsfw", "true" if nsfw else "false")
-            form.add_field(
-                "images[]",
-                file_bytes,
-                filename=multimedia.filename,
-                content_type=multimedia.content_type or "application/octet-stream"
-            )
+
+            for attachment in attachments:
+                file_bytes = await attachment.read()
+                form.add_field(
+                    "images[]",
+                    file_bytes,
+                    filename=attachment.filename,
+                    content_type=attachment.content_type or "application/octet-stream"
+                )
 
             async with aiohttp.ClientSession() as session:
                 try:
@@ -133,7 +143,7 @@ class ImgChestCommands:
                 f"Created: {created_str}"
             )
 
-            if guardar_api:
+            if save_api:
                 footer_text += " | API saved ✅"
 
             embed.set_footer(text=footer_text)
