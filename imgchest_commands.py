@@ -5,6 +5,7 @@ from datetime import datetime
 
 user_apis = {}
 
+
 class UploadModal(discord.ui.Modal, title="Upload Images to ImgChest"):
     def __init__(self, api_key: str, privacy: str = "hidden", nsfw: bool = True):
         super().__init__()
@@ -155,6 +156,95 @@ class UploadModal(discord.ui.Modal, title="Upload Images to ImgChest"):
         await interaction.followup.send(embed=embed, view=view, ephemeral=True)
 
 
+class AddImagesModal(discord.ui.Modal, title="Add Images to ImgChest Post"):
+    def __init__(self, api_key: str, post_id: str):
+        super().__init__()
+        self.api_key = api_key
+        self.post_id = post_id
+        self.pics1 = discord.ui.Label(
+            text="Images (1-10)",
+            component=discord.ui.FileUpload(
+                custom_id="pics1",
+                min_values=0,
+                max_values=10,
+                required=False
+            )
+        )
+        self.pics2 = discord.ui.Label(
+            text="More Images (11-20)",
+            component=discord.ui.FileUpload(
+                custom_id="pics2",
+                min_values=0,
+                max_values=10,
+                required=False
+            )
+        )
+        self.add_item(self.pics1)
+        self.add_item(self.pics2)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
+
+        files = list(self.pics1.component.values or []) + list(self.pics2.component.values or [])
+        if not files:
+            await interaction.followup.send("❌ No images were selected.", ephemeral=True)
+            return
+        if len(files) > 20:
+            await interaction.followup.send("❌ You can add a maximum of 20 images per request.", ephemeral=True)
+            return
+
+        url = f"https://api.imgchest.com/v1/post/{self.post_id}/add"
+        headers = {"Authorization": f"Bearer {self.api_key}"}
+        form = aiohttp.FormData()
+
+        for attachment in files:
+            file_bytes = await attachment.read()
+            form.add_field(
+                "images[]",
+                file_bytes,
+                filename=attachment.filename,
+                content_type=attachment.content_type or "application/octet-stream"
+            )
+
+        async with aiohttp.ClientSession() as session:
+            try:
+                async with session.post(url, headers=headers, data=form) as resp:
+                    if resp.status != 200:
+                        error_text = await resp.text()
+                        await interaction.followup.send(
+                            f"❌ API error ({resp.status}): {error_text[:500]}",
+                            ephemeral=True
+                        )
+                        return
+                    data = await resp.json()
+            except Exception as e:
+                await interaction.followup.send(f"❌ Connection error: {str(e)}", ephemeral=True)
+                return
+
+        post_data = data.get("data", {})
+        post_title = post_data.get("title") or "Untitled"
+        image_count = post_data.get("image_count", "N/A")
+        post_link = f"https://imgchest.com/p/{self.post_id}"
+
+        embed = discord.Embed(
+            title=post_title,
+            description=f"✅ Added {len(files)} image(s) successfully.",
+            color=discord.Color.green()
+        )
+        embed.add_field(name="🆔 Post ID", value=f"`{self.post_id}`\n{post_link}", inline=False)
+        embed.add_field(name="🖼️ Total Images", value=str(image_count), inline=True)
+
+        view = discord.ui.View()
+        view.add_item(discord.ui.Button(
+            label="Open Post",
+            style=discord.ButtonStyle.link,
+            url=post_link,
+            emoji="🔗"
+        ))
+
+        await interaction.followup.send(embed=embed, view=view, ephemeral=True)
+
+
 class DMButton(discord.ui.Button):
     def __init__(self, embed: discord.Embed, post_link: str):
         super().__init__(
@@ -181,10 +271,11 @@ class DMButton(discord.ui.Button):
 
 
 class ImageViewer(discord.ui.View):
-    def __init__(self, images: list, post_link: str, page: int = 0):
+    def __init__(self, images: list, post_link: str, post_title: str, page: int = 0):
         super().__init__(timeout=180)
         self.images = images
         self.post_link = post_link
+        self.post_title = post_title
         self.page = page
         self.update_buttons()
 
@@ -204,12 +295,13 @@ class ImageViewer(discord.ui.View):
     def get_embed(self):
         img = self.images[self.page]
         embed = discord.Embed(
-            title=f"Image {self.page + 1}/{len(self.images)}",
+            title=self.post_title,
+            description=f"Image {self.page + 1}/{len(self.images)}",
             color=discord.Color.blue()
         )
         embed.set_image(url=img.get("link"))
         if img.get("description"):
-            embed.description = img["description"]
+            embed.add_field(name="Description", value=img["description"], inline=False)
         embed.add_field(name="Link", value=img.get("link", "N/A"), inline=False)
         return embed
 
@@ -232,6 +324,102 @@ class NextButton(discord.ui.Button):
         self.view.page += 1
         self.view.update_buttons()
         await interaction.response.edit_message(embed=self.view.get_embed(), view=self.view)
+
+
+class EditModal(discord.ui.Modal, title="Edit ImgChest Post"):
+    def __init__(self, api_key: str, post_id: str, current: dict):
+        super().__init__()
+        self.api_key = api_key
+        self.post_id = post_id
+        self.title_input = discord.ui.Label(
+            text="Post Title",
+            component=discord.ui.TextInput(
+                custom_id="edit_title",
+                placeholder="Leave empty to keep current",
+                required=False,
+                max_length=100,
+                default=current.get("title") or ""
+            )
+        )
+        self.privacy_input = discord.ui.Label(
+            text="Privacy (public / hidden / secret)",
+            component=discord.ui.TextInput(
+                custom_id="edit_privacy",
+                placeholder="hidden",
+                required=False,
+                max_length=10,
+                default=current.get("privacy", "hidden")
+            )
+        )
+        self.nsfw_input = discord.ui.Label(
+            text="NSFW (true / false)",
+            component=discord.ui.TextInput(
+                custom_id="edit_nsfw",
+                placeholder="true",
+                required=False,
+                max_length=5,
+                default="true" if current.get("nsfw") else "false"
+            )
+        )
+        self.add_item(self.title_input)
+        self.add_item(self.privacy_input)
+        self.add_item(self.nsfw_input)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
+
+        form = aiohttp.FormData()
+        title_val = self.title_input.component.value
+        privacy_val = self.privacy_input.component.value
+        nsfw_val = self.nsfw_input.component.value
+
+        if title_val:
+            form.add_field("title", title_val)
+        if privacy_val:
+            form.add_field("privacy", privacy_val)
+        if nsfw_val:
+            form.add_field("nsfw", nsfw_val.lower())
+
+        url = f"https://api.imgchest.com/v1/post/{self.post_id}"
+        headers = {"Authorization": f"Bearer {self.api_key}"}
+
+        async with aiohttp.ClientSession() as session:
+            try:
+                async with session.patch(url, headers=headers, data=form) as resp:
+                    if resp.status != 200:
+                        error_text = await resp.text()
+                        await interaction.followup.send(
+                            f"❌ API error ({resp.status}): {error_text[:500]}",
+                            ephemeral=True
+                        )
+                        return
+                    data = await resp.json()
+            except Exception as e:
+                await interaction.followup.send(f"❌ Connection error: {str(e)}", ephemeral=True)
+                return
+
+        post_data = data.get("data", {})
+        post_title = post_data.get("title") or "Untitled"
+        post_link = f"https://imgchest.com/p/{self.post_id}"
+
+        embed = discord.Embed(
+            title=post_title,
+            color=discord.Color.green()
+        )
+        embed.add_field(name="🆔 Post ID", value=f"`{self.post_id}`\n{post_link}", inline=False)
+        embed.add_field(name="🔒 Privacy", value=post_data.get("privacy", "N/A"), inline=True)
+        embed.add_field(name="🔞 NSFW", value="Yes" if post_data.get("nsfw") else "No", inline=True)
+        embed.add_field(name="🖼️ Images", value=str(post_data.get("image_count", "N/A")), inline=True)
+
+        view = discord.ui.View()
+        view.add_item(discord.ui.Button(
+            label="Open Post",
+            style=discord.ButtonStyle.link,
+            url=post_link,
+            emoji="🔗"
+        ))
+
+        await interaction.followup.send(embed=embed, view=view, ephemeral=True)
 
 
 class ImgChestCommands:
@@ -393,10 +581,92 @@ class ImgChestCommands:
             ))
 
             if preview and images:
-                viewer = ImageViewer(images, post_link)
+                viewer = ImageViewer(images, post_link, post_title)
                 await interaction.followup.send(embed=viewer.get_embed(), view=viewer, ephemeral=True)
             else:
                 await interaction.followup.send(embed=embed, view=view, ephemeral=True)
+
+        @post_group.command(name="edit", description="Edit an ImgChest post you created")
+        @app_commands.describe(
+            post_id="The ID of the post to edit",
+            api_key="Your ImgChest API Key",
+            save_api="Save this API Key for future uploads"
+        )
+        async def post_edit(
+            interaction: discord.Interaction,
+            post_id: str,
+            api_key: str = None,
+            save_api: bool = False
+        ):
+            await interaction.response.defer(ephemeral=True)
+
+            final_api = api_key or user_apis.get(interaction.user.id)
+
+            if not final_api:
+                await interaction.followup.send(
+                    "❌ No API Key was provided and you don't have one saved.",
+                    ephemeral=True
+                )
+                return
+
+            if save_api and api_key:
+                user_apis[interaction.user.id] = api_key
+
+            url = f"https://api.imgchest.com/v1/post/{post_id}"
+            headers = {"Authorization": f"Bearer {final_api}"}
+
+            async with aiohttp.ClientSession() as session:
+                try:
+                    async with session.get(url, headers=headers) as resp:
+                        if resp.status == 404:
+                            await interaction.followup.send("ID wrong or private gallery", ephemeral=True)
+                            return
+                        if resp.status != 200:
+                            error_text = await resp.text()
+                            await interaction.followup.send(
+                                f"❌ API error ({resp.status}): {error_text[:500]}",
+                                ephemeral=True
+                            )
+                            return
+                        data = await resp.json()
+                except Exception as e:
+                    await interaction.followup.send(f"❌ Connection error: {str(e)}", ephemeral=True)
+                    return
+
+            if data.get("message") == "Not Found!":
+                await interaction.followup.send("ID wrong or private gallery", ephemeral=True)
+                return
+
+            post_data = data.get("data", {})
+            modal = EditModal(api_key=final_api, post_id=post_id, current=post_data)
+            await interaction.response.send_modal(modal)
+
+        @post_group.command(name="add", description="Add images to an existing ImgChest post")
+        @app_commands.describe(
+            post_id="The ID of the post to add images to",
+            api_key="Your ImgChest API Key",
+            save_api="Save this API Key for future uploads"
+        )
+        async def post_add(
+            interaction: discord.Interaction,
+            post_id: str,
+            api_key: str = None,
+            save_api: bool = False
+        ):
+            final_api = api_key or user_apis.get(interaction.user.id)
+
+            if not final_api:
+                await interaction.response.send_message(
+                    "❌ No API Key was provided and you don't have one saved.",
+                    ephemeral=True
+                )
+                return
+
+            if save_api and api_key:
+                user_apis[interaction.user.id] = api_key
+
+            modal = AddImagesModal(api_key=final_api, post_id=post_id)
+            await interaction.response.send_modal(modal)
 
         @post_group.command(name="delete", description="Delete an ImgChest post")
         @app_commands.describe(
