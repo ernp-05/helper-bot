@@ -423,6 +423,57 @@ class EditModal(discord.ui.Modal, title="Edit ImgChest Post"):
         await interaction.followup.send(embed=embed, view=view, ephemeral=True)
 
 
+class FileDescriptionModal(discord.ui.Modal, title="Edit File Description"):
+    def __init__(self, api_key: str, file_id: str, current: str = ""):
+        super().__init__()
+        self.api_key = api_key
+        self.file_id = file_id
+        self.desc_input = discord.ui.Label(
+            text="Description",
+            component=discord.ui.TextInput(
+                custom_id="file_desc",
+                placeholder="Enter a description for this file",
+                required=False,
+                max_length=1000,
+                default=current or ""
+            )
+        )
+        self.add_item(self.desc_input)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
+
+        form = aiohttp.FormData()
+        form.add_field("description", self.desc_input.component.value or "")
+
+        url = f"https://api.imgchest.com/v1/file/{self.file_id}"
+        headers = {"Authorization": f"Bearer {self.api_key}"}
+
+        async with aiohttp.ClientSession() as session:
+            try:
+                async with session.patch(url, headers=headers, data=form) as resp:
+                    if resp.status != 200:
+                        error_text = await resp.text()
+                        await interaction.followup.send(
+                            f"❌ API error ({resp.status}): {error_text[:500]}",
+                            ephemeral=True
+                        )
+                        return
+                    data = await resp.json()
+            except Exception as e:
+                await interaction.followup.send(f"❌ Connection error: {str(e)}", ephemeral=True)
+                return
+
+        embed = discord.Embed(
+            title="File Description Updated",
+            color=discord.Color.green()
+        )
+        embed.add_field(name="🆔 File ID", value=f"`{self.file_id}`", inline=False)
+        embed.add_field(name="📝 Description", value=self.desc_input.component.value or "*None*", inline=False)
+
+        await interaction.followup.send(embed=embed, ephemeral=True)
+
+
 class ImgChestCommands:
     def __init__(self, client: discord.Client, tree: app_commands.CommandTree):
         self.client = client
@@ -432,6 +483,7 @@ class ImgChestCommands:
     def register_commands(self):
         imgchest_group = app_commands.Group(name="imgchest", description="ImgChest related commands")
         post_group = app_commands.Group(name="post", description="ImgChest post commands", parent=imgchest_group)
+        file_group = app_commands.Group(name="file", description="ImgChest file commands", parent=imgchest_group)
 
         @post_group.command(name="new", description="Upload images to ImgChest and get the links")
         @app_commands.describe(
@@ -755,5 +807,180 @@ class ImgChestCommands:
                     return
 
             await interaction.followup.send("✅ Post deleted successfully.", ephemeral=True)
+
+        @file_group.command(name="info", description="Get information about a specific file")
+        @app_commands.describe(
+            file_id="The ID of the file",
+            api_key="Your ImgChest API Key",
+            save_api="Save this API Key for future uploads"
+        )
+        async def file_info(
+            interaction: discord.Interaction,
+            file_id: str,
+            api_key: str = None,
+            save_api: bool = False
+        ):
+            await interaction.response.defer(ephemeral=True)
+
+            final_api = api_key or user_apis.get(interaction.user.id)
+
+            if not final_api:
+                await interaction.followup.send(
+                    "❌ No API Key was provided and you don't have one saved.",
+                    ephemeral=True
+                )
+                return
+
+            if save_api and api_key:
+                user_apis[interaction.user.id] = api_key
+
+            url = f"https://api.imgchest.com/v1/file/{file_id}"
+            headers = {"Authorization": f"Bearer {final_api}"}
+
+            async with aiohttp.ClientSession() as session:
+                try:
+                    async with session.get(url, headers=headers) as resp:
+                        if resp.status == 404:
+                            await interaction.followup.send("File not found", ephemeral=True)
+                            return
+                        if resp.status != 200:
+                            error_text = await resp.text()
+                            await interaction.followup.send(
+                                f"❌ API error ({resp.status}): {error_text[:500]}",
+                                ephemeral=True
+                            )
+                            return
+                        data = await resp.json()
+                except Exception as e:
+                    await interaction.followup.send(f"❌ Connection error: {str(e)}", ephemeral=True)
+                    return
+
+            file_data = data.get("data", {})
+            embed = discord.Embed(
+                title="File Information",
+                color=discord.Color.blue()
+            )
+            embed.set_thumbnail(url=file_data.get("link"))
+            embed.add_field(name="🆔 File ID", value=f"`{file_data.get('id', 'N/A')}`", inline=False)
+            embed.add_field(name="📝 Description", value=file_data.get("description") or "*None*", inline=False)
+            embed.add_field(name="🔗 Link", value=file_data.get("link", "N/A"), inline=False)
+            embed.add_field(name="📍 Position", value=str(file_data.get("position", "N/A")), inline=True)
+
+            created_raw = file_data.get("created")
+            created_str = "Unknown"
+            if created_raw:
+                try:
+                    dt = datetime.fromisoformat(created_raw.replace("Z", "+00:00"))
+                    created_str = dt.strftime("%Y-%m-%d %H:%M:%S UTC")
+                except:
+                    created_str = str(created_raw)
+            embed.add_field(name="📅 Created", value=created_str, inline=True)
+
+            await interaction.followup.send(embed=embed, ephemeral=True)
+
+        @file_group.command(name="description", description="Update the description of a file")
+        @app_commands.describe(
+            file_id="The ID of the file",
+            api_key="Your ImgChest API Key",
+            save_api="Save this API Key for future uploads"
+        )
+        async def file_description(
+            interaction: discord.Interaction,
+            file_id: str,
+            api_key: str = None,
+            save_api: bool = False
+        ):
+            await interaction.response.defer(ephemeral=True)
+
+            final_api = api_key or user_apis.get(interaction.user.id)
+
+            if not final_api:
+                await interaction.followup.send(
+                    "❌ No API Key was provided and you don't have one saved.",
+                    ephemeral=True
+                )
+                return
+
+            if save_api and api_key:
+                user_apis[interaction.user.id] = api_key
+
+            url = f"https://api.imgchest.com/v1/file/{file_id}"
+            headers = {"Authorization": f"Bearer {final_api}"}
+
+            async with aiohttp.ClientSession() as session:
+                try:
+                    async with session.get(url, headers=headers) as resp:
+                        if resp.status == 404:
+                            await interaction.followup.send("File not found", ephemeral=True)
+                            return
+                        if resp.status != 200:
+                            error_text = await resp.text()
+                            await interaction.followup.send(
+                                f"❌ API error ({resp.status}): {error_text[:500]}",
+                                ephemeral=True
+                            )
+                            return
+                        data = await resp.json()
+                except Exception as e:
+                    await interaction.followup.send(f"❌ Connection error: {str(e)}", ephemeral=True)
+                    return
+
+            file_data = data.get("data", {})
+            modal = FileDescriptionModal(
+                api_key=final_api,
+                file_id=file_id,
+                current=file_data.get("description") or ""
+            )
+            await interaction.response.send_modal(modal)
+
+        @file_group.command(name="delete", description="Delete a file")
+        @app_commands.describe(
+            file_id="The ID of the file to delete",
+            api_key="Your ImgChest API Key",
+            save_api="Save this API Key for future uploads"
+        )
+        async def file_delete(
+            interaction: discord.Interaction,
+            file_id: str,
+            api_key: str = None,
+            save_api: bool = False
+        ):
+            await interaction.response.defer(ephemeral=True)
+
+            final_api = api_key or user_apis.get(interaction.user.id)
+
+            if not final_api:
+                await interaction.followup.send(
+                    "❌ No API Key was provided and you don't have one saved.",
+                    ephemeral=True
+                )
+                return
+
+            if save_api and api_key:
+                user_apis[interaction.user.id] = api_key
+
+            url = f"https://api.imgchest.com/v1/file/{file_id}"
+            headers = {"Authorization": f"Bearer {final_api}"}
+
+            async with aiohttp.ClientSession() as session:
+                try:
+                    async with session.delete(url, headers=headers) as resp:
+                        if resp.status not in (200, 204):
+                            error_text = await resp.text()
+                            await interaction.followup.send(
+                                f"❌ Failed to delete ({resp.status}): {error_text[:500]}",
+                                ephemeral=True
+                            )
+                            return
+                except Exception as e:
+                    await interaction.followup.send(f"❌ Connection error: {str(e)}", ephemeral=True)
+                    return
+
+            embed = discord.Embed(
+                title="File Deleted",
+                description=f"✅ File `{file_id}` deleted successfully.",
+                color=discord.Color.green()
+            )
+            await interaction.followup.send(embed=embed, ephemeral=True)
 
         self.tree.add_command(imgchest_group)
