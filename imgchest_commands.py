@@ -302,7 +302,8 @@ class ImageViewer(discord.ui.View):
         embed.set_image(url=img.get("link"))
         if img.get("description"):
             embed.add_field(name="Description", value=img["description"], inline=False)
-        embed.add_field(name="Link", value=img.get("link", "N/A"), inline=False)
+        embed.add_field(name="ID", value=f"`{img.get('id', 'N/A')}`", inline=True)
+        embed.add_field(name="Link", value=img.get("link", "N/A"), inline=True)
         return embed
 
 
