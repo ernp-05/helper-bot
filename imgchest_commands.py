@@ -10,8 +10,9 @@ def is_nsfw_channel(channel) -> bool:
     if channel is None:
         return False
     if isinstance(channel, discord.Thread):
-        return channel.parent is not None and getattr(channel.parent, "is_nsfw", lambda: False)()
-    return getattr(channel, "is_nsfw", lambda: False)()
+        parent = channel.parent
+        return bool(parent and getattr(parent, "is_nsfw", lambda: False)())
+    return bool(getattr(channel, "is_nsfw", lambda: False)())
 
 
 class PrevButton(discord.ui.Button):
@@ -575,7 +576,7 @@ class ImgChestCommands:
             save_api: bool = False,
             preview: bool = False
         ):
-            await interaction.response.defer(ephemeral=False)
+            await interaction.response.defer(ephemeral=True)
 
             final_api = api_key or user_apis.get(interaction.user.id)
 
@@ -674,19 +675,28 @@ class ImgChestCommands:
 
             force_ephemeral = post_nsfw and not is_nsfw_channel(interaction.channel)
 
-            if preview and images:
-                viewer = ImageViewer(images, post_link, post_title, post_id_val)
-                await interaction.followup.send(
-                    embed=viewer.get_embed(),
-                    view=viewer,
-                    ephemeral=force_ephemeral
-                )
+            if interaction.guild is not None and interaction.channel is not None and not force_ephemeral:
+                content = f"Requested by {interaction.user.mention} (`{interaction.user.id}`)"
+                if preview and images:
+                    viewer = ImageViewer(images, post_link, post_title, post_id_val)
+                    await interaction.channel.send(content=content, embed=viewer.get_embed(), view=viewer)
+                else:
+                    await interaction.channel.send(content=content, embed=embed, view=view)
+                await interaction.followup.send("✅ Posted in the channel.", ephemeral=True)
             else:
-                await interaction.followup.send(
-                    embed=embed,
-                    view=view,
-                    ephemeral=force_ephemeral
-                )
+                if preview and images:
+                    viewer = ImageViewer(images, post_link, post_title, post_id_val)
+                    await interaction.followup.send(
+                        embed=viewer.get_embed(),
+                        view=viewer,
+                        ephemeral=True
+                    )
+                else:
+                    await interaction.followup.send(
+                        embed=embed,
+                        view=view,
+                        ephemeral=True
+                    )
 
         @post_group.command(name="edit", description="Edit an ImgChest post you created")
         @app_commands.describe(
@@ -877,7 +887,7 @@ class ImgChestCommands:
             api_key: str = None,
             save_api: bool = False
         ):
-            await interaction.response.defer(ephemeral=False)
+            await interaction.response.defer(ephemeral=True)
 
             final_api = api_key or user_apis.get(interaction.user.id)
 
@@ -936,7 +946,12 @@ class ImgChestCommands:
                     created_str = str(created_raw)
             embed.add_field(name="📅 Created", value=created_str, inline=True)
 
-            await interaction.followup.send(embed=embed, ephemeral=force_ephemeral)
+            if interaction.guild is not None and interaction.channel is not None and not force_ephemeral:
+                content = f"Requested by {interaction.user.mention} (`{interaction.user.id}`)"
+                await interaction.channel.send(content=content, embed=embed)
+                await interaction.followup.send("✅ Posted in the channel.", ephemeral=True)
+            else:
+                await interaction.followup.send(embed=embed, ephemeral=True)
 
         @file_group.command(name="description", description="Update the description of a file")
         @app_commands.describe(
