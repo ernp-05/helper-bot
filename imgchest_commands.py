@@ -6,6 +6,14 @@ from datetime import datetime
 user_apis = {}
 
 
+def is_nsfw_channel(channel) -> bool:
+    if channel is None:
+        return False
+    if isinstance(channel, discord.Thread):
+        return channel.parent is not None and getattr(channel.parent, "is_nsfw", lambda: False)()
+    return getattr(channel, "is_nsfw", lambda: False)()
+
+
 class PrevButton(discord.ui.Button):
     def __init__(self):
         super().__init__(style=discord.ButtonStyle.primary, label="Previous", emoji="◀️")
@@ -478,10 +486,6 @@ class FileDescriptionModal(discord.ui.Modal, title="Edit File Description"):
         await interaction.followup.send(embed=embed, ephemeral=True)
 
 
-def is_nsfw_channel(channel: discord.abc.GuildChannel) -> bool:
-    return isinstance(channel, discord.TextChannel) and channel.is_nsfw()
-
-
 class ImgChestCommands:
     def __init__(self, client: discord.Client, tree: app_commands.CommandTree):
         self.client = client
@@ -489,11 +493,33 @@ class ImgChestCommands:
         self.register_commands()
 
     def register_commands(self):
-        imgchest_group = app_commands.Group(name="imgchest", description="ImgChest related commands")
-        post_group = app_commands.Group(name="post", description="ImgChest post commands", parent=imgchest_group)
-        file_group = app_commands.Group(name="file", description="ImgChest file commands", parent=imgchest_group)
+        imgchest_group = app_commands.Group(
+            name="imgchest",
+            description="ImgChest related commands",
+            allowed_installs=app_commands.AppInstallationType(guild=True, user=True),
+            allowed_contexts=app_commands.AppCommandContext(guild=True, dm_channel=True, private_channel=True)
+        )
 
-        @post_group.command(name="new", description="Upload images to ImgChest and get the links")
+        post_group = app_commands.Group(
+            name="post",
+            description="ImgChest post commands",
+            parent=imgchest_group,
+            allowed_installs=app_commands.AppInstallationType(guild=True, user=True),
+            allowed_contexts=app_commands.AppCommandContext(guild=True, dm_channel=True, private_channel=True)
+        )
+
+        file_group = app_commands.Group(
+            name="file",
+            description="ImgChest file commands",
+            parent=imgchest_group,
+            allowed_installs=app_commands.AppInstallationType(guild=True, user=True),
+            allowed_contexts=app_commands.AppCommandContext(guild=True, dm_channel=True, private_channel=True)
+        )
+
+        @post_group.command(
+            name="new",
+            description="Upload images to ImgChest and get the links"
+        )
         @app_commands.describe(
             api_key="Your ImgChest API Key",
             save_api="Save this API Key for future uploads",
@@ -505,6 +531,8 @@ class ImgChestCommands:
             app_commands.Choice(name="Public", value="public"),
             app_commands.Choice(name="Secret", value="secret"),
         ])
+        @app_commands.allowed_installs(guilds=True, users=True)
+        @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
         async def post_new(
             interaction: discord.Interaction,
             api_key: str = None,
@@ -538,6 +566,8 @@ class ImgChestCommands:
             save_api="Save this API Key for future uploads",
             preview="Show an interactive image viewer"
         )
+        @app_commands.allowed_installs(guilds=True, users=True)
+        @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
         async def post_view(
             interaction: discord.Interaction,
             post_id: str,
@@ -545,7 +575,7 @@ class ImgChestCommands:
             save_api: bool = False,
             preview: bool = False
         ):
-            await interaction.response.defer(ephemeral=True)
+            await interaction.response.defer(ephemeral=False)
 
             final_api = api_key or user_apis.get(interaction.user.id)
 
@@ -664,6 +694,8 @@ class ImgChestCommands:
             api_key="Your ImgChest API Key",
             save_api="Save this API Key for future uploads"
         )
+        @app_commands.allowed_installs(guilds=True, users=True)
+        @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
         async def post_edit(
             interaction: discord.Interaction,
             post_id: str,
@@ -719,6 +751,8 @@ class ImgChestCommands:
             api_key="Your ImgChest API Key",
             save_api="Save this API Key for future uploads"
         )
+        @app_commands.allowed_installs(guilds=True, users=True)
+        @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
         async def post_add(
             interaction: discord.Interaction,
             post_id: str,
@@ -747,6 +781,8 @@ class ImgChestCommands:
             api_key="Your ImgChest API Key",
             save_api="Save this API Key for future uploads"
         )
+        @app_commands.allowed_installs(guilds=True, users=True)
+        @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
         async def post_delete(
             interaction: discord.Interaction,
             delete_url: str = None,
@@ -833,13 +869,15 @@ class ImgChestCommands:
             api_key="Your ImgChest API Key",
             save_api="Save this API Key for future uploads"
         )
+        @app_commands.allowed_installs(guilds=True, users=True)
+        @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
         async def file_info(
             interaction: discord.Interaction,
             file_id: str,
             api_key: str = None,
             save_api: bool = False
         ):
-            await interaction.response.defer(ephemeral=True)
+            await interaction.response.defer(ephemeral=False)
 
             final_api = api_key or user_apis.get(interaction.user.id)
 
@@ -906,6 +944,8 @@ class ImgChestCommands:
             api_key="Your ImgChest API Key",
             save_api="Save this API Key for future uploads"
         )
+        @app_commands.allowed_installs(guilds=True, users=True)
+        @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
         async def file_description(
             interaction: discord.Interaction,
             file_id: str,
@@ -961,6 +1001,8 @@ class ImgChestCommands:
             api_key="Your ImgChest API Key",
             save_api="Save this API Key for future uploads"
         )
+        @app_commands.allowed_installs(guilds=True, users=True)
+        @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
         async def file_delete(
             interaction: discord.Interaction,
             file_id: str,
