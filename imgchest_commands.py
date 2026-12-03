@@ -14,7 +14,7 @@ def is_nsfw_channel(channel) -> bool:
     return getattr(channel, "is_nsfw", lambda: False)()
 
 
-def should_block_nsfw(channel, post_nsfw: bool) -> bool)
+def should_block_nsfw(channel, post_nsfw: bool) -> bool:
     if not post_nsfw:
         return False
     if not isinstance(channel, (discord.TextChannel, discord.Thread)):
