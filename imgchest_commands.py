@@ -6,6 +6,65 @@ from datetime import datetime
 user_apis = {}
 
 
+class PrevButton(discord.ui.Button):
+    def __init__(self):
+        super().__init__(style=discord.ButtonStyle.primary, label="Previous", emoji="◀️")
+
+    async def callback(self, interaction: discord.Interaction):
+        view = self.view
+        view.page -= 1
+        view.update_buttons()
+        await interaction.response.edit_message(embed=view.get_embed(), view=view)
+
+
+class NextButton(discord.ui.Button):
+    def __init__(self):
+        super().__init__(style=discord.ButtonStyle.primary, label="Next", emoji="▶️")
+
+    async def callback(self, interaction: discord.Interaction):
+        view = self.view
+        view.page += 1
+        view.update_buttons()
+        await interaction.response.edit_message(embed=view.get_embed(), view=view)
+
+
+class ImageViewer(discord.ui.View):
+    def __init__(self, images: list, post_link: str, post_title: str, page: int = 0):
+        super().__init__(timeout=180)
+        self.images = images
+        self.post_link = post_link
+        self.post_title = post_title
+        self.page = page
+        self.update_buttons()
+
+    def update_buttons(self):
+        self.clear_items()
+        if self.page > 0:
+            self.add_item(PrevButton())
+        if self.page < len(self.images) - 1:
+            self.add_item(NextButton())
+        self.add_item(discord.ui.Button(
+            label="Open Post",
+            style=discord.ButtonStyle.link,
+            url=self.post_link,
+            emoji="🔗"
+        ))
+
+    def get_embed(self):
+        img = self.images[self.page]
+        embed = discord.Embed(
+            title=self.post_title,
+            description=f"Image {self.page + 1}/{len(self.images)}",
+            color=discord.Color.blue()
+        )
+        embed.set_image(url=img.get("link"))
+        if img.get("description"):
+            embed.add_field(name="Description", value=img["description"], inline=False)
+        embed.add_field(name="ID", value=f"`{img.get('id', 'N/A')}`", inline=True)
+        embed.add_field(name="Link", value=img.get("link", "N/A"), inline=True)
+        return embed
+
+
 class UploadModal(discord.ui.Modal, title="Upload Images to ImgChest"):
     def __init__(self, api_key: str, privacy: str = "hidden", nsfw: bool = True):
         super().__init__()
@@ -270,63 +329,6 @@ class DMButton(discord.ui.Button):
             await interaction.response.send_message("❌ I can't DM you. Please enable DMs from server members.", ephemeral=True)
 
 
-class ImageViewer(discord.ui.View):
-    def __init__(self, images: list, post_link: str, post_title: str, page: int = 0):
-        super().__init__(timeout=180)
-        self.images = images
-        self.post_link = post_link
-        self.post_title = post_title
-        self.page = page
-        self.update_buttons()
-
-    def update_buttons(self):
-        self.clear_items()
-        if self.page > 0:
-            self.add_item(PrevButton())
-        if self.page < len(self.images) - 1:
-            self.add_item(NextButton())
-        self.add_item(discord.ui.Button(
-            label="Open Post",
-            style=discord.ButtonStyle.link,
-            url=self.post_link,
-            emoji="🔗"
-        ))
-
-    def get_embed(self):
-        img = self.images[self.page]
-        embed = discord.Embed(
-            title=self.post_title,
-            description=f"Image {self.page + 1}/{len(self.images)}",
-            color=discord.Color.blue()
-        )
-        embed.set_image(url=img.get("link"))
-        if img.get("description"):
-            embed.add_field(name="Description", value=img["description"], inline=False)
-        embed.add_field(name="ID", value=f"`{img.get('id', 'N/A')}`", inline=True)
-        embed.add_field(name="Link", value=img.get("link", "N/A"), inline=True)
-        return embed
-
-
-class PrevButton(discord.ui.Button):
-    def __init__(self):
-        super().__init__(style=discord.ButtonStyle.primary, label="Previous", emoji="◀️")
-
-    async def callback(self, interaction: discord.Interaction):
-        self.view.page -= 1
-        self.view.update_buttons()
-        await interaction.response.edit_message(embed=self.view.get_embed(), view=self.view)
-
-
-class NextButton(discord.ui.Button):
-    def __init__(self):
-        super().__init__(style=discord.ButtonStyle.primary, label="Next", emoji="▶️")
-
-    async def callback(self, interaction: discord.Interaction):
-        self.view.page += 1
-        self.view.update_buttons()
-        await interaction.response.edit_message(embed=self.view.get_embed(), view=self.view)
-
-
 class EditModal(discord.ui.Modal, title="Edit ImgChest Post"):
     def __init__(self, api_key: str, post_id: str, current: dict):
         super().__init__()
@@ -474,6 +476,10 @@ class FileDescriptionModal(discord.ui.Modal, title="Edit File Description"):
         await interaction.followup.send(embed=embed, ephemeral=True)
 
 
+def is_nsfw_channel(channel: discord.abc.GuildChannel) -> bool:
+    return isinstance(channel, discord.TextChannel) and channel.is_nsfw()
+
+
 class ImgChestCommands:
     def __init__(self, client: discord.Client, tree: app_commands.CommandTree):
         self.client = client
@@ -584,6 +590,7 @@ class ImgChestCommands:
             post_title = post_data.get("title") or "Untitled"
             images = post_data.get("images", [])
             post_link = f"https://imgchest.com/p/{post_id_val}"
+            post_nsfw = bool(post_data.get("nsfw"))
 
             image_links = [img.get("link") for img in images if img.get("link")]
 
@@ -633,11 +640,21 @@ class ImgChestCommands:
                 emoji="🔗"
             ))
 
+            force_ephemeral = post_nsfw and not is_nsfw_channel(interaction.channel)
+
             if preview and images:
                 viewer = ImageViewer(images, post_link, post_title)
-                await interaction.followup.send(embed=viewer.get_embed(), view=viewer, ephemeral=True)
+                await interaction.followup.send(
+                    embed=viewer.get_embed(),
+                    view=viewer,
+                    ephemeral=force_ephemeral
+                )
             else:
-                await interaction.followup.send(embed=embed, view=view, ephemeral=True)
+                await interaction.followup.send(
+                    embed=embed,
+                    view=view,
+                    ephemeral=force_ephemeral
+                )
 
         @post_group.command(name="edit", description="Edit an ImgChest post you created")
         @app_commands.describe(
@@ -856,6 +873,9 @@ class ImgChestCommands:
                     return
 
             file_data = data.get("data", {})
+            file_nsfw = bool(file_data.get("nsfw"))
+            force_ephemeral = file_nsfw and not is_nsfw_channel(interaction.channel)
+
             embed = discord.Embed(
                 title="File Information",
                 color=discord.Color.blue()
@@ -876,7 +896,7 @@ class ImgChestCommands:
                     created_str = str(created_raw)
             embed.add_field(name="📅 Created", value=created_str, inline=True)
 
-            await interaction.followup.send(embed=embed, ephemeral=True)
+            await interaction.followup.send(embed=embed, ephemeral=force_ephemeral)
 
         @file_group.command(name="description", description="Update the description of a file")
         @app_commands.describe(
