@@ -7,6 +7,7 @@ from list_cmd import CreateList
 from json_cmd import JsonCommands
 from admin_cmd import Actions, ChannelCommands, RoleCommands, AdminCommands, DynamicRoleButton
 from misc_cmd import MiscCommands
+from imgchest_commands import ImgChestCommands
 from minigames.dice_game import DiceGame
 from minigames.tictactoe import TicTacToeCommands
 from minigames.hi_lo import HiLoCommands
@@ -50,7 +51,7 @@ actions = Actions(client)
 admin_cmd = AdminCommands(tree, actions)
 channel_cmd = ChannelCommands(tree, actions)
 role_cmd = RoleCommands(tree, actions)
-
+imgchest_cmd = ImgChestCommands(client, tree)
 misc_cmd = MiscCommands(client, tree)
 dice_game = DiceGame(client, tree)
 ttt_cmd = TicTacToeCommands(client, tree)
