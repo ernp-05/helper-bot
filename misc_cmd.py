@@ -465,7 +465,11 @@ class MiscCommands:
         s = s.strip()
         if re.match(r'^\d+(\.\d+)?$', s):
             return datetime.fromtimestamp(float(s), tz=timezone.utc)
-        dt = datetime.fromisoformat(s.replace('Z', '+00:00'))
+        iso = s.replace('Z', '+00:00')
+        try:
+            dt = datetime.fromisoformat(iso)
+        except ValueError:
+            dt = datetime.strptime(iso, "%Y-%m-%dT%H:%M:%S.%f%z")
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=timezone.utc)
         return dt
@@ -645,24 +649,34 @@ class MiscCommands:
 
         time_group = app_commands.Group(name="time", description="Time utilities")
 
-        @time_group.command(name="converter", description="Convert a time to gota system")
+                @time_group.command(name="converter", description="Convert a time between Unix, ISO, Discord and human formats")
         @app_commands.describe(input="Unix timestamp or ISO 8601 string")
         async def time_converter(interaction: discord.Interaction, input: str):
             await interaction.response.defer(ephemeral=False)
             try:
                 dt = self._parse_time_input(input)
-                total_seconds = dt.hour * 3600 + dt.minute * 60 + dt.second
-                total_gotas = total_seconds / 180
-                gotas = int(total_gotas)
-                microgotas = int((total_gotas - gotas) * 3)
-                await interaction.followup.send(
-                    f"🕐 `{dt.isoformat()}`\n"
-                    f"💧 **{gotas} gotas** y **{microgotas} microgotas**\n"
-                    f"(1 hora = 20 gotas, 1 gota = 3 microgotas)"
-                )
+                ts = int(dt.timestamp())
+                lines = [
+                    f"🕐 **Entrada:** `{input.strip()}`",
+                    f"🔢 **Unix:** `{ts}`",
+                    f"📅 **ISO 8601:** `{dt.isoformat()}`",
+                    f"🌍 **UTC:** `{dt.astimezone(timezone.utc).isoformat()}`",
+                    f"🔁 **Offset:** `{dt.strftime('%z')}`",
+                    "",
+                    "**Discord timestamps:**",
+                    f"`t` → <t:{ts}:t>",
+                    f"`T` → <t:{ts}:T>",
+                    f"`d` → <t:{ts}:d>",
+                    f"`D` → <t:{ts}:D>",
+                    f"`f` → <t:{ts}:f>",
+                    f"`F` → <t:{ts}:F>",
+                    f"`R` → <t:{ts}:R>",
+                    "",
+                    f"**Legible:** {dt.strftime('%A, %d de %B de %Y, %H:%M:%S %Z')}",
+                ]
+                await interaction.followup.send("\n".join(lines))
             except Exception as e:
                 await interaction.followup.send(f"❌ {type(e).__name__}: {str(e)[:1900]}")
-
         @time_group.command(name="diff", description="Exact difference in milliseconds between two times")
         @app_commands.describe(
             time1="Unix timestamp or ISO 8601 string",
