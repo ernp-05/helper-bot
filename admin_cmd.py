@@ -112,15 +112,20 @@ def parse_targets(guild, tokens):
                 roles.append(role)
     return users, roles
 
-
-class DynamicRoleButton(discord.ui.DynamicItem[discord.ui.Button], template=r'role_(?P<id>\d+)_(?P<style>primary|secondary|success|danger)(?:_(?P<emoji>.+))?'):
-    def __init__(self, role_id: int, label: str = "Role", style: str = "primary", emoji: str = None):
+class DynamicRoleButton(discord.ui.DynamicItem[discord.ui.Button], template=r'role_(?P<id>\d+)_(?P<style>primary|secondary|success|danger)(?:_(?P<type>addrem|add|rem|select))?(?:_(?P<emoji>.+))?'):
+    def __init__(self, role_id: int, label: str = "Role", style: str = "primary", emoji: str = None, button_type: str = "addrem"):
+        self.button_type = button_type if button_type in ("addrem", "add", "rem", "select") else "addrem"
+        custom_id = f"role_{role_id}_{style}"
+        if self.button_type != "addrem":
+            custom_id += f"_{self.button_type}"
+        if emoji:
+            custom_id += f"_{emoji}"
         super().__init__(
             discord.ui.Button(
                 style=BUTTON_STYLES.get(style, discord.ButtonStyle.primary),
                 label=label[:80],
                 emoji=emoji or None,
-                custom_id=f"role_{role_id}_{style}" + (f"_{emoji}" if emoji else ""),
+                custom_id=custom_id,
             )
         )
         self.role_id = role_id
@@ -131,9 +136,10 @@ class DynamicRoleButton(discord.ui.DynamicItem[discord.ui.Button], template=r'ro
     async def from_custom_id(cls, interaction: discord.Interaction, item: discord.ui.Button, match: re.Match, /):
         role_id = int(match['id'])
         style = match['style'] or "primary"
+        btype = match['type'] or "addrem"
         emoji = match['emoji'] or None
         label = item.label or "Role"
-        return cls(role_id, label, style, emoji)
+        return cls(role_id, label, style, emoji, btype)
 
     async def callback(self, interaction: discord.Interaction):
         guild = interaction.guild
@@ -176,6 +182,70 @@ class DynamicRoleButton(discord.ui.DynamicItem[discord.ui.Button], template=r'ro
         if not isinstance(member, discord.Member):
             await interaction.response.send_message("❌", ephemeral=True)
             return
+
+        btype = self.button_type
+
+        if btype == "add":
+            if role in member.roles:
+                await interaction.response.send_message(f"ℹ️ You already have {role.mention}", ephemeral=True)
+                return
+            try:
+                await member.add_roles(role, reason="Role button (add)")
+                await interaction.response.send_message(f"➕ Added {role.mention}", ephemeral=True)
+            except discord.Forbidden:
+                await interaction.response.send_message("❌ I don't have permission to manage that role.", ephemeral=True)
+            except Exception:
+                await interaction.response.send_message("❌", ephemeral=True)
+            return
+
+        if btype == "rem":
+            if role not in member.roles:
+                await interaction.response.send_message(f"ℹ️ You don't have {role.mention}", ephemeral=True)
+                return
+            try:
+                await member.remove_roles(role, reason="Role button (rem)")
+                await interaction.response.send_message(f"➖ Removed {role.mention}", ephemeral=True)
+            except discord.Forbidden:
+                await interaction.response.send_message("❌ I don't have permission to manage that role.", ephemeral=True)
+            except Exception:
+                await interaction.response.send_message("❌", ephemeral=True)
+            return
+
+        if btype == "select":
+            component = interaction.message.components if interaction.message else None
+            select_roles = []
+            if component:
+                for row in component:
+                    for child in row.children:
+                        cid = getattr(child, "custom_id", None)
+                        if not cid:
+                            continue
+                        m = re.fullmatch(r'role_(\d+)_(?:primary|secondary|success|danger)_select(?:_.+)?', cid)
+                        if m:
+                            rid = int(m.group(1))
+                            r = guild.get_role(rid)
+                            if r is not None:
+                                select_roles.append(r)
+            if role not in select_roles:
+                select_roles.append(role)
+            try:
+                if role in member.roles:
+                    await interaction.response.send_message(f"ℹ️ You already have {role.mention}", ephemeral=True)
+                    return
+                to_remove = [r for r in select_roles if r in member.roles and r != role]
+                for r in to_remove:
+                    try:
+                        await member.remove_roles(r, reason="Role button (select)")
+                    except Exception:
+                        pass
+                await member.add_roles(role, reason="Role button (select)")
+                await interaction.response.send_message(f"➕ Selected {role.mention}", ephemeral=True)
+            except discord.Forbidden:
+                await interaction.response.send_message("❌ I don't have permission to manage that role.", ephemeral=True)
+            except Exception:
+                await interaction.response.send_message("❌", ephemeral=True)
+            return
+
         try:
             if role in member.roles:
                 await member.remove_roles(role, reason="Role button (toggle)")
@@ -188,16 +258,15 @@ class DynamicRoleButton(discord.ui.DynamicItem[discord.ui.Button], template=r'ro
         except Exception:
             await interaction.response.send_message("❌", ephemeral=True)
 
-
 class RoleButtonsView(discord.ui.View):
-    def __init__(self, role_labels, style="primary", emoji=None):
+    def __init__(self, role_labels, style="primary", emoji=None, button_type="addrem"):
         super().__init__(timeout=None)
+        self.button_type = button_type if button_type in ("addrem", "add", "rem", "select") else "addrem"
         for role, label in role_labels[:25]:
-            self.add_item(DynamicRoleButton(role.id, label, style, emoji))
-
+            self.add_item(DynamicRoleButton(role.id, label, style, emoji, self.button_type))
 
 class SendEmbModal(discord.ui.Modal):
-    def __init__(self, color, channel, role_labels, button_style, button_emoji, pic_url, pic_pos, edit_target=None, edit_text_only=False):
+    def __init__(self, color, channel, role_labels, button_style, button_emoji, pic_url, pic_pos, edit_target=None, edit_text_only=False, button_type="addrem"):
         super().__init__(title="Send embed")
         self.color = color
         self.channel = channel
@@ -208,6 +277,7 @@ class SendEmbModal(discord.ui.Modal):
         self.pic_pos = pic_pos
         self.edit_target = edit_target
         self.edit_text_only = edit_text_only
+        self.button_type = button_type if button_type in ("addrem", "add", "rem", "select") else "addrem"
 
         default_title = ""
         default_text = ""
@@ -260,7 +330,7 @@ class SendEmbModal(discord.ui.Modal):
         if self.edit_target is not None:
             view = None
             if not self.edit_text_only:
-                view = RoleButtonsView(self.role_labels, self.button_style, self.button_emoji) if self.role_labels else None
+                view = RoleButtonsView(self.role_labels, self.button_style, self.button_emoji, self.button_type) if self.role_labels else None
             try:
                 await self.edit_target.edit(embed=embed, view=view)
             except Exception:
@@ -269,14 +339,13 @@ class SendEmbModal(discord.ui.Modal):
             await interaction.response.send_message("✅", ephemeral=True)
             return
 
-        view = RoleButtonsView(self.role_labels, self.button_style, self.button_emoji) if self.role_labels else None
+        view = RoleButtonsView(self.role_labels, self.button_style, self.button_emoji, self.button_type) if self.role_labels else None
         try:
             await self.channel.send(embed=embed, view=view)
         except Exception:
             await interaction.response.send_message("❌ Could not send message.", ephemeral=True)
             return
         await interaction.response.send_message("✅", ephemeral=True)
-
 
 class BlacklistView(discord.ui.View):
     def __init__(self, entries, page=0):
@@ -2002,6 +2071,7 @@ class AdminCommands:
             role_id="Space-separated role IDs matching role_text",
             button_style="primary / secondary / success / danger",
             button_emoji="Emoji for role buttons (optional)",
+            button_type="addrem / add / rem / select",
             pic_url="Image URL (optional)",
             pic_pos="thumbnail or image (default: thumbnail)",
             edit="Message ID or link to edit",
@@ -2014,6 +2084,12 @@ class AdminCommands:
             app_commands.Choice(name="success", value="success"),
             app_commands.Choice(name="danger", value="danger"),
         ])
+        @app_commands.choices(button_type=[
+            app_commands.Choice(name="addrem", value="addrem"),
+            app_commands.Choice(name="add", value="add"),
+            app_commands.Choice(name="rem", value="rem"),
+            app_commands.Choice(name="select", value="select"),
+        ])
         async def slash_sendemb(
             interaction: discord.Interaction,
             color: str = "5865F2",
@@ -2022,6 +2098,7 @@ class AdminCommands:
             role_id: str = None,
             button_style: app_commands.Choice[str] = None,
             button_emoji: str = None,
+            button_type: app_commands.Choice[str] = None,
             pic_url: str = None,
             pic_pos: str = None,
             edit: str = None,
@@ -2053,6 +2130,7 @@ class AdminCommands:
                     await interaction.response.send_message("❌ Invalid channel ID.", ephemeral=True)
                     return
             style_value = button_style.value if button_style else "primary"
+            type_value = button_type.value if button_type else "addrem"
             emoji_value = button_emoji.strip() if button_emoji else None
             pos = (pic_pos or "thumbnail").strip().lower()
             if pos not in ("thumbnail", "image"):
@@ -2097,9 +2175,9 @@ class AdminCommands:
                         await interaction.response.send_message(f"❌ Role {role.name} is managed by an integration.", ephemeral=True)
                         return
                     role_labels.append((role, label))
-            modal = SendEmbModal(parsed_color, target, role_labels, style_value, emoji_value, pic_url, pos, edit_target, text_only)
+            modal = SendEmbModal(parsed_color, target, role_labels, style_value, emoji_value, pic_url, pos, edit_target, text_only, type_value)
             await interaction.response.send_modal(modal)
-
+        
         @tree.command(name="sendmsg", description="Send a plain message with text, files, links")
         @app_commands.describe(
             channel="Target channel ID (default: current)",
