@@ -696,7 +696,6 @@ class MiscCommands:
             hour="Hour (0-23, default 0)",
             min="Minute (0-59, default 0)",
             seg="Second (0-59, default 0)",
-            format="unix (default), iso, discord, human",
             country="Country name (original or English, case-insensitive). Default: UTC+0"
         )
         async def time_when(
@@ -707,31 +706,29 @@ class MiscCommands:
             hour: int = 0,
             min: int = 0,
             seg: int = 0,
-            format: str = "unix",
             country: str = None
         ):
             await interaction.response.defer(ephemeral=False)
             try:
-                base_dt = datetime(year, month, day, hour, min, seg, tzinfo=timezone.utc)
                 tz, tz_label = self._resolve_country_tz(country)
-                local_dt = base_dt.astimezone(tz)
-                fmt = (format or "unix").strip().lower()
-                if fmt == "unix":
-                    result = f"`{int(local_dt.timestamp())}`"
-                elif fmt == "iso":
-                    result = f"`{local_dt.isoformat()}`"
-                elif fmt == "discord":
-                    result = f"<t:{int(local_dt.timestamp())}:F>"
-                elif fmt == "human":
-                    result = local_dt.strftime("%A, %d de %B de %Y, %H:%M:%S")
-                else:
-                    result = f"`{int(local_dt.timestamp())}`"
-                await interaction.followup.send(
-                    f"🌍 **{tz_label}**\n"
-                    f"🕐 {result}\n"
-                    f"📅 UTC base: `{base_dt.isoformat()}`\n"
-                    f"🔁 Offset: `{local_dt.strftime('%z')}`"
-                )
+                local_dt = datetime(year, month, day, hour, min, seg, tzinfo=tz)
+                ts = int(local_dt.timestamp())
+                lines = [
+                    f"🌍 **{tz_label}**",
+                    f"📅 Local: `{local_dt.isoformat()}`",
+                    f"🔁 Offset: `{local_dt.strftime('%z')}`",
+                    f"🔢 Unix: `{ts}`",
+                    "",
+                    "**Discord timestamps:**",
+                    f"`t` → <t:{ts}:t>  (`<t:{ts}:t>`)",
+                    f"`T` → <t:{ts}:T>  (`<t:{ts}:T>`)",
+                    f"`d` → <t:{ts}:d>  (`<t:{ts}:d>`)",
+                    f"`D` → <t:{ts}:D>  (`<t:{ts}:D>`)",
+                    f"`f` → <t:{ts}:f>  (`<t:{ts}:f>`)",
+                    f"`F` → <t:{ts}:F>  (`<t:{ts}:F>`)",
+                    f"`R` → <t:{ts}:R>  (`<t:{ts}:R>`)",
+                ]
+                await interaction.followup.send("\n".join(lines))
             except Exception as e:
                 await interaction.followup.send(f"❌ {type(e).__name__}: {str(e)[:1900]}")
 
