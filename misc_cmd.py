@@ -2,7 +2,67 @@ import random
 import re
 import discord
 from discord import app_commands
-import math
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+
+COUNTRY_TZ = {
+    "alemania": "Europe/Berlin",
+    "argentina": "America/Argentina/Buenos_Aires",
+    "australia": "Australia/Sydney",
+    "brasil": "America/Sao_Paulo",
+    "brazil": "America/Sao_Paulo",
+    "canada": "America/Toronto",
+    "canadá": "America/Toronto",
+    "chile": "America/Santiago",
+    "china": "Asia/Shanghai",
+    "中国": "Asia/Shanghai",
+    "colombia": "America/Bogota",
+    "corea del sur": "Asia/Seoul",
+    "south korea": "Asia/Seoul",
+    "대한민국": "Asia/Seoul",
+    "cuba": "America/Havana",
+    "egipto": "Africa/Cairo",
+    "egypt": "Africa/Cairo",
+    "مصر": "Africa/Cairo",
+    "españa": "Europe/Madrid",
+    "spain": "Europe/Madrid",
+    "estados unidos": "America/New_York",
+    "united states": "America/New_York",
+    "usa": "America/New_York",
+    "francia": "Europe/Paris",
+    "france": "Europe/Paris",
+    "germany": "Europe/Berlin",
+    "deutschland": "Europe/Berlin",
+    "grecia": "Europe/Athens",
+    "greece": "Europe/Athens",
+    "ελλάδα": "Europe/Athens",
+    "india": "Asia/Kolkata",
+    "भारत": "Asia/Kolkata",
+    "italia": "Europe/Rome",
+    "italy": "Europe/Rome",
+    "japón": "Asia/Tokyo",
+    "japan": "Asia/Tokyo",
+    "日本": "Asia/Tokyo",
+    "méxico": "America/Mexico_City",
+    "mexico": "America/Mexico_City",
+    "nigeria": "Africa/Lagos",
+    "perú": "America/Lima",
+    "peru": "America/Lima",
+    "portugal": "Europe/Lisbon",
+    "reino unido": "Europe/London",
+    "united kingdom": "Europe/London",
+    "uk": "Europe/London",
+    "rusia": "Europe/Moscow",
+    "russia": "Europe/Moscow",
+    "россия": "Europe/Moscow",
+    "sudáfrica": "Africa/Johannesburg",
+    "south africa": "Africa/Johannesburg",
+    "turquía": "Europe/Istanbul",
+    "turkey": "Europe/Istanbul",
+    "türkiye": "Europe/Istanbul",
+    "venezuela": "America/Caracas",
+}
+
 
 class MiscCommands:
     def __init__(self, bot, tree):
@@ -170,6 +230,26 @@ class MiscCommands:
             return user.guild_permissions.administrator
         return False
 
+    def _parse_time_input(self, s):
+        s = s.strip()
+        if re.match(r'^\d+(\.\d+)?$', s):
+            return datetime.fromtimestamp(float(s), tz=timezone.utc)
+        dt = datetime.fromisoformat(s.replace('Z', '+00:00'))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt
+
+    def _resolve_country_tz(self, country):
+        if not country:
+            return timezone.utc, "UTC+0"
+        key = country.strip().lower()
+        if key in COUNTRY_TZ:
+            return ZoneInfo(COUNTRY_TZ[key]), COUNTRY_TZ[key]
+        for name in sorted(COUNTRY_TZ):
+            if name in key or key in name:
+                return ZoneInfo(COUNTRY_TZ[name]), COUNTRY_TZ[name]
+        return timezone.utc, "UTC+0"
+
     def _setup_slash(self):
         @self.tree.command(name="alea", description="Random number")
         @app_commands.describe(input="N or N-M")
@@ -253,9 +333,6 @@ class MiscCommands:
             except Exception as e:
                 await interaction.followup.send(f"❌ {type(e).__name__}: {str(e)[:1900]}")
 
-        async def math_autocomplete(interaction: discord.Interaction, current: str):
-            return []
-
         user_group = app_commands.Group(name="user", description="User info commands")
 
         @user_group.command(name="avatar", description="Show a user's avatar")
@@ -335,8 +412,99 @@ class MiscCommands:
 
         self.tree.add_command(user_group)
 
-        async def on_app_command_completion(interaction: discord.Interaction, command: app_commands.Command):
-            pass
+        time_group = app_commands.Group(name="time", description="Time utilities")
+
+        @time_group.command(name="converter", description="Convert a time to gota system")
+        @app_commands.describe(input="Unix timestamp or ISO 8601 string")
+        async def time_converter(interaction: discord.Interaction, input: str):
+            await interaction.response.defer(ephemeral=False)
+            try:
+                dt = self._parse_time_input(input)
+                total_seconds = dt.hour * 3600 + dt.minute * 60 + dt.second
+                total_gotas = total_seconds / 180
+                gotas = int(total_gotas)
+                microgotas = int((total_gotas - gotas) * 3)
+                await interaction.followup.send(
+                    f"🕐 `{dt.isoformat()}`\n"
+                    f"💧 **{gotas} gotas** y **{microgotas} microgotas**\n"
+                    f"(1 hora = 20 gotas, 1 gota = 3 microgotas)"
+                )
+            except Exception as e:
+                await interaction.followup.send(f"❌ {type(e).__name__}: {str(e)[:1900]}")
+
+        @time_group.command(name="diff", description="Exact difference in milliseconds between two times")
+        @app_commands.describe(
+            time1="Unix timestamp or ISO 8601 string",
+            time2="Unix timestamp or ISO 8601 string"
+        )
+        async def time_diff(interaction: discord.Interaction, time1: str, time2: str):
+            await interaction.response.defer(ephemeral=False)
+            try:
+                dt1 = self._parse_time_input(time1)
+                dt2 = self._parse_time_input(time2)
+                delta = abs(dt2 - dt1)
+                total_ms = int(delta.total_seconds() * 1000)
+                days = delta.days
+                hours, rem = divmod(delta.seconds, 3600)
+                minutes, seconds = divmod(rem, 60)
+                ms = delta.microseconds // 1000
+                await interaction.followup.send(
+                    f"⏱️ **Diferencia exacta:** `{total_ms} ms`\n"
+                    f"📅 Equivalente: `{days}d {hours}h {minutes}m {seconds}s {ms}ms`\n"
+                    f"🕐 T1: `{dt1.isoformat()}`\n"
+                    f"🕐 T2: `{dt2.isoformat()}`"
+                )
+            except Exception as e:
+                await interaction.followup.send(f"❌ {type(e).__name__}: {str(e)[:1900]}")
+
+        @time_group.command(name="when", description="Show date/time in a specific country")
+        @app_commands.describe(
+            day="Day (1-31)",
+            month="Month (1-12)",
+            year="Year",
+            hour="Hour (0-23, default 0)",
+            min="Minute (0-59, default 0)",
+            seg="Second (0-59, default 0)",
+            format="unix (default), iso, discord, human",
+            country="Country name (original or English, case-insensitive). Default: UTC+0"
+        )
+        async def time_when(
+            interaction: discord.Interaction,
+            day: int,
+            month: int,
+            year: int,
+            hour: int = 0,
+            min: int = 0,
+            seg: int = 0,
+            format: str = "unix",
+            country: str = None
+        ):
+            await interaction.response.defer(ephemeral=False)
+            try:
+                base_dt = datetime(year, month, day, hour, min, seg, tzinfo=timezone.utc)
+                tz, tz_label = self._resolve_country_tz(country)
+                local_dt = base_dt.astimezone(tz)
+                fmt = (format or "unix").strip().lower()
+                if fmt == "unix":
+                    result = f"`{int(local_dt.timestamp())}`"
+                elif fmt == "iso":
+                    result = f"`{local_dt.isoformat()}`"
+                elif fmt == "discord":
+                    result = f"<t:{int(local_dt.timestamp())}:F>"
+                elif fmt == "human":
+                    result = local_dt.strftime("%A, %d de %B de %Y, %H:%M:%S")
+                else:
+                    result = f"`{int(local_dt.timestamp())}`"
+                await interaction.followup.send(
+                    f"🌍 **{tz_label}**\n"
+                    f"🕐 {result}\n"
+                    f"📅 UTC base: `{base_dt.isoformat()}`\n"
+                    f"🔁 Offset: `{local_dt.strftime('%z')}`"
+                )
+            except Exception as e:
+                await interaction.followup.send(f"❌ {type(e).__name__}: {str(e)[:1900]}")
+
+        self.tree.add_command(time_group)
 
     async def handle_message(self, message):
         content = message.content.strip()
