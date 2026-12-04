@@ -649,7 +649,7 @@ class MiscCommands:
 
         time_group = app_commands.Group(name="time", description="Time utilities")
 
-                @time_group.command(name="converter", description="Convert a time between Unix, ISO, Discord and human formats")
+        @time_group.command(name="converter", description="Convert a time between Unix, ISO, Discord and human formats")
         @app_commands.describe(input="Unix timestamp or ISO 8601 string")
         async def time_converter(interaction: discord.Interaction, input: str):
             await interaction.response.defer(ephemeral=False)
