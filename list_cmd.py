@@ -77,13 +77,12 @@ class CreateList:
         has_bundle_list = any(re.match(r'^·\s*.+?\s*\(\*\*\d+\*\*\)$', line.strip()) for line in lines)
         has_disablelist = any(re.match(r'^\*\*.+\*\*\s*\(.+\)$', line.strip()) for line in lines)
         if not has_subheaders and not has_bundle_list and not has_disablelist:
-            start = 0
             for i, line in enumerate(lines):
                 if line.strip() == '':
-                    start = i + 1
-            lines = lines[start:]
+                    lines = lines[i + 1:]
+                    break
         return lines
-
+        
     def clean_items_from_text(self, text):
         lines = self.strip_list_preamble(text.split('\n'))
         items = []
