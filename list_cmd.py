@@ -72,11 +72,28 @@ class CreateList:
             name = name[1:].strip()
         return name
 
+    def is_title_line(self, s):
+        if not s:
+            return True
+        if s.startswith('__') and s.endswith('__'):
+            return True
+        if s.startswith('**') and s.endswith('**'):
+            return True
+        if s.startswith('*') and s.endswith('*') and len(s) > 1:
+            return True
+        if 'soulmates' in s.lower():
+            return True
+        return False
+
     def strip_list_preamble(self, lines):
         has_subheaders = any(re.match(r'^\*\*.+ - \d+/\d+\*\*$', line.strip()) for line in lines)
         has_bundle_list = any(re.match(r'^·\s*.+?\s*\(\*\*\d+\*\*\)$', line.strip()) for line in lines)
         has_disablelist = any(re.match(r'^\*\*.+\*\*\s*\(.+\)$', line.strip()) for line in lines)
         if not has_subheaders and not has_bundle_list and not has_disablelist:
+            start = 0
+            while start < len(lines) and self.is_title_line(lines[start].strip()):
+                start += 1
+            lines = lines[start:]
             for i, line in enumerate(lines):
                 if line.strip() == '':
                     lines = lines[i + 1:]
