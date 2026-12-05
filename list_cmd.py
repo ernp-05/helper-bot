@@ -72,38 +72,9 @@ class CreateList:
             name = name[1:].strip()
         return name
 
-    def is_title_line(self, s):
-        if not s:
-            return True
-        if s.startswith('__') and s.endswith('__'):
-            return True
-        if s.startswith('**') and s.endswith('**'):
-            return True
-        if s.startswith('*') and s.endswith('*') and len(s) > 1:
-            return True
-        if 'soulmates' in s.lower():
-            return True
-        return False
-
-    def strip_list_preamble(self, lines):
-        has_subheaders = any(re.match(r'^\*\*.+ - \d+/\d+\*\*$', line.strip()) for line in lines)
-        has_bundle_list = any(re.match(r'^·\s*.+?\s*\(\*\*\d+\*\*\)$', line.strip()) for line in lines)
-        has_disablelist = any(re.match(r'^\*\*.+\*\*\s*\(.+\)$', line.strip()) for line in lines)
-        if not has_subheaders and not has_bundle_list and not has_disablelist:
-            start = 0
-            while start < len(lines) and self.is_title_line(lines[start].strip()):
-                start += 1
-            lines = lines[start:]
-            for i, line in enumerate(lines):
-                if line.strip() == '':
-                    lines = lines[i + 1:]
-                    break
-        return lines
-
     def clean_items_from_text(self, text):
-        lines = self.strip_list_preamble(text.split('\n'))
         items = []
-        for line in lines:
+        for line in text.split('\n'):
             cleaned = self.strip_trailing_decorations(line)
             if cleaned:
                 items.append(cleaned)
@@ -114,9 +85,8 @@ class CreateList:
         return bool(re.match(r'^\d+\s+(bundles?\b.*|paquetes?\b.*|pacotes?\b.*)', first, flags=re.IGNORECASE))
 
     def clean_bundle_list(self, text):
-        lines = self.strip_list_preamble(text.split('\n'))
         items = []
-        for line in lines:
+        for line in text.split('\n'):
             raw = line.strip()
             if not raw:
                 continue
@@ -150,7 +120,18 @@ class CreateList:
 
     def extract_names_from_embed(self, embed_dict):
         description = embed_dict.get('description') or ''
-        lines = self.strip_list_preamble(description.split('\n'))
+        lines = description.split('\n')
+
+        has_subheaders = any(re.match(r'^\*\*.+ - \d+/\d+\*\*$', line.strip()) for line in lines)
+        has_bundle_list = any(re.match(r'^·\s*.+?\s*\(\*\*\d+\*\*\)$', line.strip()) for line in lines)
+        has_disablelist = any(re.match(r'^\*\*.+\*\*\s*\(.+\)$', line.strip()) for line in lines)
+
+        if not has_subheaders and not has_bundle_list and not has_disablelist:
+            start = 0
+            for i, line in enumerate(lines):
+                if line.strip() == '':
+                    start = i + 1
+            lines = lines[start:]
 
         names = []
         for line in lines:
