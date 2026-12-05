@@ -7,11 +7,7 @@ class CreateList:
     def __init__(self, bot, tree):
         self.bot = bot
         self.tree = tree
-    def _cut_before_blank(self, lines):
-        for i, line in enumerate(lines):
-            if line.strip() == '':
-                return lines[i + 1:]
-        return lines
+
     def join_items(self, items, max_length=1990, sep="$", trailing_sep=True):
         items = [i for i in items if i]
         messages = []
@@ -78,7 +74,7 @@ class CreateList:
 
     def clean_items_from_text(self, text):
         items = []
-        for line in self._cut_before_blank(text.split('\n')):
+        for line in text.split('\n'):
             cleaned = self.strip_trailing_decorations(line)
             if cleaned:
                 items.append(cleaned)
@@ -90,7 +86,7 @@ class CreateList:
 
     def clean_bundle_list(self, text):
         items = []
-        for line in self._cut_before_blank(text.split('\n')):
+        for line in text.split('\n'):
             raw = line.strip()
             if not raw:
                 continue
@@ -175,6 +171,11 @@ class CreateList:
     def apply_trim(self, items, trim):
         if trim is None:
             return items, None
+        if isinstance(trim, str) and trim.endswith('+') and trim[:-1].isdigit():
+            n = int(trim[:-1])
+            if n <= 0:
+                return items, None
+            return items[n - 1:], None
         if isinstance(trim, str) and '-' in trim and not trim.startswith('-'):
             try:
                 start, end = trim.split('-')
@@ -235,7 +236,7 @@ class CreateList:
             elif low == 'trim':
                 if i + 1 < len(tokens):
                     val = tokens[i + 1]
-                    if re.match(r'^\d+$', val) or re.match(r'^\d+-\d+$', val) or re.match(r'^-\d+$', val):
+                    if re.match(r'^\d+\+$', val) or re.match(r'^\d+$', val) or re.match(r'^\d+-\d+$', val) or re.match(r'^-\d+$', val):
                         trim = val
                         i += 2
                     else:
@@ -361,7 +362,7 @@ class CreateList:
         class TrimModal(discord.ui.Modal, title="List"):
             trim_input = discord.ui.TextInput(
                 label="Trim (optional)",
-                placeholder="e.g. 5, 5-7, or -2",
+                placeholder="e.g. 5, 5-7, -2, or 2+",
                 required=False,
                 max_length=20,
             )
@@ -403,7 +404,7 @@ class CreateList:
                     plus = True
                 elif pl == 'trim' and parts.index(p) + 1 < len(parts):
                     trim = parts[parts.index(p) + 1]
-                elif trim is None and (p.isdigit() or ('-' in p and not p.startswith('-')) or (p.startswith('-') and p[1:].isdigit())):
+                elif trim is None and (p.endswith('+') and p[:-1].isdigit() or p.isdigit() or ('-' in p and not p.startswith('-')) or (p.startswith('-') and p[1:].isdigit())):
                     trim = p
             await self.manage_list_action(message, trim, unsep=unsep, nolast=nolast, plus=plus)
             return True
