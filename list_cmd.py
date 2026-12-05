@@ -82,7 +82,7 @@ class CreateList:
                     lines = lines[i + 1:]
                     break
         return lines
-        
+
     def clean_items_from_text(self, text):
         lines = self.strip_list_preamble(text.split('\n'))
         items = []
