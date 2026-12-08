@@ -6,7 +6,7 @@ from flask import Flask, redirect
 from list_cmd import CreateList
 from json_cmd import JsonCommands
 from admin_cmd import Actions, ChannelCommands, RoleCommands, AdminCommands, DynamicRoleButton
-from misc_cmd import MiscCommands
+from misc_cmd import MiscCommands, SpanishTranslator
 from imgchest_commands import ImgChestCommands
 from minigames.dice_game import DiceGame
 from minigames.tictactoe import TicTacToeCommands
@@ -110,6 +110,7 @@ async def on_member_remove(member: discord.Member):
 @client.event
 async def on_ready():
     client.add_dynamic_items(DynamicRoleButton)
+    await tree.set_translator(SpanishTranslator())
     await tree.sync()
     for guild in client.guilds:
         await welcome_system.cache_guild_invites(guild)
