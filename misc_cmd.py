@@ -238,57 +238,6 @@ class MiscCommands:
                 return ZoneInfo(COUNTRY_TZ[name]), COUNTRY_TZ[name]
         return timezone.utc, "UTC+0"
 
-    def _banner_url_from_user(self, user):
-        banner = getattr(user, 'banner', None)
-        if banner is None:
-            return None
-        if isinstance(banner, str):
-            return f"https://cdn.discordapp.com/banners/{user.id}/{banner}?size=4096"
-        url = getattr(banner, 'url', None)
-        if url:
-            return url
-        return None
-
-    async def _api_get_member(self, guild_id, user_id):
-        session = await self._get_session()
-        headers = {"Authorization": f"Bot {self.bot.http.token}"}
-        async with session.get(f"https://discord.com/api/v10/guilds/{guild_id}/members/{user_id}", headers=headers) as resp:
-            if resp.status != 200:
-                return None
-            return await resp.json()
-
-    def _server_banner_url(self, guild_id, user_id, payload):
-        if not payload:
-            return None
-        banner = payload.get('banner')
-        if not banner:
-            return None
-        return f"https://cdn.discordapp.com/guilds/{guild_id}/users/{user_id}/banners/{banner}?size=4096"
-
-    def _server_avatar_url(self, guild_id, user_id, payload):
-        if not payload:
-            return None
-        avatar = payload.get('avatar')
-        if not avatar:
-            return None
-        return f"https://cdn.discordapp.com/guilds/{guild_id}/users/{user_id}/avatars/{avatar}?size=4096"
-
-    async def _resolve_savatar(self, guild, user_id):
-        payload = await self._api_get_member(guild.id, user_id)
-        url = self._server_avatar_url(guild.id, user_id, payload)
-        if url:
-            return url
-        fetched = await self.bot.fetch_user(user_id)
-        return fetched.display_avatar.url if fetched.display_avatar else None
-
-    async def _resolve_sbanner(self, guild, user_id):
-        payload = await self._api_get_member(guild.id, user_id)
-        url = self._server_banner_url(guild.id, user_id, payload)
-        if url:
-            return url
-        fetched = await self.bot.fetch_user(user_id)
-        return self._banner_url_from_user(fetched)
-
     def _setup_slash(self):
         @self.tree.command(name="alea", description=app_commands.locale_str("Random number"))
         @app_commands.describe(input=app_commands.locale_str("N or N-M"))
@@ -380,14 +329,20 @@ class MiscCommands:
             await interaction.response.defer(ephemeral=False)
             target = user or interaction.user
             try:
-                if isinstance(target, discord.Object):
-                    fetched = await self.bot.fetch_user(target.id)
-                else:
-                    fetched = target
-                avatar_url = fetched.display_avatar.url if fetched.display_avatar else None
-                if avatar_url is None:
+                session = await self._get_session()
+                headers = {"Authorization": f"Bot {self.bot.http.token}"}
+                async with session.get(f"https://discord.com/api/v10/users/{target.id}", headers=headers) as resp:
+                    if resp.status != 200:
+                        await interaction.followup.send("❌ No avatar.")
+                        return
+                    payload = await resp.json()
+                avatar_hash = payload.get('avatar')
+                if not avatar_hash:
                     await interaction.followup.send("❌ No avatar.")
                     return
+                ext = "gif" if avatar_hash.startswith("a_") else "png"
+                avatar_url = f"https://cdn.discordapp.com/avatars/{target.id}/{avatar_hash}.{ext}?size=4096"
+                fetched = await self.bot.fetch_user(target.id)
                 color = self._highest_role_color(target if isinstance(target, discord.Member) else None)
                 embed = discord.Embed(title=f"{fetched.display_name}'s avatar", color=color)
                 embed.set_image(url=avatar_url)
@@ -403,11 +358,19 @@ class MiscCommands:
             await interaction.response.defer(ephemeral=False)
             target = user or interaction.user
             try:
-                fetched = await self.bot.fetch_user(target.id)
-                banner_url = self._banner_url_from_user(fetched)
-                if banner_url is None:
+                session = await self._get_session()
+                headers = {"Authorization": f"Bot {self.bot.http.token}"}
+                async with session.get(f"https://discord.com/api/v10/users/{target.id}", headers=headers) as resp:
+                    if resp.status != 200:
+                        await interaction.followup.send("❌ No banner.")
+                        return
+                    payload = await resp.json()
+                banner_hash = payload.get('banner')
+                if not banner_hash:
                     await interaction.followup.send("❌ No banner.")
                     return
+                banner_url = f"https://cdn.discordapp.com/banners/{target.id}/{banner_hash}?size=4096"
+                fetched = await self.bot.fetch_user(target.id)
                 color = self._highest_role_color(target if isinstance(target, discord.Member) else None)
                 embed = discord.Embed(title=f"{fetched.display_name}'s banner", color=color)
                 embed.set_image(url=banner_url)
@@ -426,14 +389,33 @@ class MiscCommands:
                 await interaction.followup.send("❌ This command only works in a server.")
                 return
             try:
-                url = await self._resolve_savatar(interaction.guild, target.id)
-                if url is None:
-                    await interaction.followup.send("❌ No avatar.")
-                    return
+                session = await self._get_session()
+                headers = {"Authorization": f"Bot {self.bot.http.token}"}
+                async with session.get(f"https://discord.com/api/v10/guilds/{interaction.guild.id}/members/{target.id}", headers=headers) as resp:
+                    if resp.status != 200:
+                        await interaction.followup.send("❌ No avatar.")
+                        return
+                    payload = await resp.json()
+                avatar_hash = payload.get('avatar')
+                if avatar_hash:
+                    ext = "gif" if avatar_hash.startswith("a_") else "png"
+                    avatar_url = f"https://cdn.discordapp.com/guilds/{interaction.guild.id}/users/{target.id}/avatars/{avatar_hash}.{ext}?size=4096"
+                else:
+                    async with session.get(f"https://discord.com/api/v10/users/{target.id}", headers=headers) as resp2:
+                        if resp2.status != 200:
+                            await interaction.followup.send("❌ No avatar.")
+                            return
+                        payload2 = await resp2.json()
+                    global_hash = payload2.get('avatar')
+                    if not global_hash:
+                        await interaction.followup.send("❌ No avatar.")
+                        return
+                    ext = "gif" if global_hash.startswith("a_") else "png"
+                    avatar_url = f"https://cdn.discordapp.com/avatars/{target.id}/{global_hash}.{ext}?size=4096"
                 fetched = await self.bot.fetch_user(target.id)
                 color = self._highest_role_color(target if isinstance(target, discord.Member) else None)
                 embed = discord.Embed(title=f"{fetched.display_name}'s server avatar", color=color)
-                embed.set_image(url=url)
+                embed.set_image(url=avatar_url)
                 await interaction.followup.send(embed=embed)
             except discord.HTTPException as e:
                 await interaction.followup.send(f"❌ HTTP {e.status}: {str(e.text)[:1900]}")
@@ -449,14 +431,31 @@ class MiscCommands:
                 await interaction.followup.send("❌ This command only works in a server.")
                 return
             try:
-                url = await self._resolve_sbanner(interaction.guild, target.id)
-                if url is None:
-                    await interaction.followup.send("❌ No banner.")
-                    return
+                session = await self._get_session()
+                headers = {"Authorization": f"Bot {self.bot.http.token}"}
+                async with session.get(f"https://discord.com/api/v10/guilds/{interaction.guild.id}/members/{target.id}", headers=headers) as resp:
+                    if resp.status != 200:
+                        await interaction.followup.send("❌ No banner.")
+                        return
+                    payload = await resp.json()
+                banner_hash = payload.get('banner')
+                if banner_hash:
+                    banner_url = f"https://cdn.discordapp.com/guilds/{interaction.guild.id}/users/{target.id}/banners/{banner_hash}?size=4096"
+                else:
+                    async with session.get(f"https://discord.com/api/v10/users/{target.id}", headers=headers) as resp2:
+                        if resp2.status != 200:
+                            await interaction.followup.send("❌ No banner.")
+                            return
+                        payload2 = await resp2.json()
+                    global_hash = payload2.get('banner')
+                    if not global_hash:
+                        await interaction.followup.send("❌ No banner.")
+                        return
+                    banner_url = f"https://cdn.discordapp.com/banners/{target.id}/{global_hash}?size=4096"
                 fetched = await self.bot.fetch_user(target.id)
                 color = self._highest_role_color(target if isinstance(target, discord.Member) else None)
                 embed = discord.Embed(title=f"{fetched.display_name}'s server banner", color=color)
-                embed.set_image(url=url)
+                embed.set_image(url=banner_url)
                 await interaction.followup.send(embed=embed)
             except discord.HTTPException as e:
                 await interaction.followup.send(f"❌ HTTP {e.status}: {str(e.text)[:1900]}")
@@ -603,18 +602,22 @@ class MiscCommands:
         if lower.startswith('!avatar'):
             user = self._resolve_user(message)
             try:
-                if isinstance(user, discord.Object):
-                    fetched = await self.bot.fetch_user(user.id)
-                    avatar_url = fetched.display_avatar.url if fetched.display_avatar else None
-                    name = fetched.display_name
-                else:
-                    avatar_url = user.display_avatar.url if user.display_avatar else None
-                    name = user.display_name
-                if avatar_url is None:
+                session = await self._get_session()
+                headers = {"Authorization": f"Bot {self.bot.http.token}"}
+                async with session.get(f"https://discord.com/api/v10/users/{user.id}", headers=headers) as resp:
+                    if resp.status != 200:
+                        await message.channel.send("❌ No avatar.")
+                        return True
+                    payload = await resp.json()
+                avatar_hash = payload.get('avatar')
+                if not avatar_hash:
                     await message.channel.send("❌ No avatar.")
                     return True
+                ext = "gif" if avatar_hash.startswith("a_") else "png"
+                avatar_url = f"https://cdn.discordapp.com/avatars/{user.id}/{avatar_hash}.{ext}?size=4096"
+                fetched = await self.bot.fetch_user(user.id)
                 color = self._highest_role_color(user if isinstance(user, discord.Member) else None)
-                embed = discord.Embed(title=f"{name}'s avatar", color=color)
+                embed = discord.Embed(title=f"{fetched.display_name}'s avatar", color=color)
                 embed.set_image(url=avatar_url)
                 await message.channel.send(embed=embed)
             except discord.HTTPException as e:
@@ -629,14 +632,33 @@ class MiscCommands:
                 await message.channel.send("❌ This command only works in a server.")
                 return True
             try:
-                url = await self._resolve_savatar(message.guild, user.id)
-                if url is None:
-                    await message.channel.send("❌ No avatar.")
-                    return True
+                session = await self._get_session()
+                headers = {"Authorization": f"Bot {self.bot.http.token}"}
+                async with session.get(f"https://discord.com/api/v10/guilds/{message.guild.id}/members/{user.id}", headers=headers) as resp:
+                    if resp.status != 200:
+                        await message.channel.send("❌ No avatar.")
+                        return True
+                    payload = await resp.json()
+                avatar_hash = payload.get('avatar')
+                if avatar_hash:
+                    ext = "gif" if avatar_hash.startswith("a_") else "png"
+                    avatar_url = f"https://cdn.discordapp.com/guilds/{message.guild.id}/users/{user.id}/avatars/{avatar_hash}.{ext}?size=4096"
+                else:
+                    async with session.get(f"https://discord.com/api/v10/users/{user.id}", headers=headers) as resp2:
+                        if resp2.status != 200:
+                            await message.channel.send("❌ No avatar.")
+                            return True
+                        payload2 = await resp2.json()
+                    global_hash = payload2.get('avatar')
+                    if not global_hash:
+                        await message.channel.send("❌ No avatar.")
+                        return True
+                    ext = "gif" if global_hash.startswith("a_") else "png"
+                    avatar_url = f"https://cdn.discordapp.com/avatars/{user.id}/{global_hash}.{ext}?size=4096"
                 color = self._highest_role_color(user if isinstance(user, discord.Member) else None)
                 fetched = await self.bot.fetch_user(user.id)
                 embed = discord.Embed(title=f"{fetched.display_name}'s server avatar", color=color)
-                embed.set_image(url=url)
+                embed.set_image(url=avatar_url)
                 await message.channel.send(embed=embed)
             except discord.HTTPException as e:
                 await message.channel.send(f"❌ HTTP {e.status}: {str(e.text)[:1900]}")
@@ -647,12 +669,20 @@ class MiscCommands:
         if lower.startswith('!banner'):
             user = self._resolve_user(message)
             try:
-                fetched = await self.bot.fetch_user(user.id)
-                banner_url = self._banner_url_from_user(fetched)
-                if banner_url is None:
+                session = await self._get_session()
+                headers = {"Authorization": f"Bot {self.bot.http.token}"}
+                async with session.get(f"https://discord.com/api/v10/users/{user.id}", headers=headers) as resp:
+                    if resp.status != 200:
+                        await message.channel.send("❌ No banner.")
+                        return True
+                    payload = await resp.json()
+                banner_hash = payload.get('banner')
+                if not banner_hash:
                     await message.channel.send("❌ No banner.")
                     return True
+                banner_url = f"https://cdn.discordapp.com/banners/{user.id}/{banner_hash}?size=4096"
                 color = self._highest_role_color(user if isinstance(user, discord.Member) else None)
+                fetched = await self.bot.fetch_user(user.id)
                 embed = discord.Embed(title=f"{fetched.display_name}'s banner", color=color)
                 embed.set_image(url=banner_url)
                 await message.channel.send(embed=embed)
@@ -668,14 +698,31 @@ class MiscCommands:
                 await message.channel.send("❌ This command only works in a server.")
                 return True
             try:
-                url = await self._resolve_sbanner(message.guild, user.id)
-                if url is None:
-                    await message.channel.send("❌ No banner.")
-                    return True
+                session = await self._get_session()
+                headers = {"Authorization": f"Bot {self.bot.http.token}"}
+                async with session.get(f"https://discord.com/api/v10/guilds/{message.guild.id}/members/{user.id}", headers=headers) as resp:
+                    if resp.status != 200:
+                        await message.channel.send("❌ No banner.")
+                        return True
+                    payload = await resp.json()
+                banner_hash = payload.get('banner')
+                if banner_hash:
+                    banner_url = f"https://cdn.discordapp.com/guilds/{message.guild.id}/users/{user.id}/banners/{banner_hash}?size=4096"
+                else:
+                    async with session.get(f"https://discord.com/api/v10/users/{user.id}", headers=headers) as resp2:
+                        if resp2.status != 200:
+                            await message.channel.send("❌ No banner.")
+                            return True
+                        payload2 = await resp2.json()
+                    global_hash = payload2.get('banner')
+                    if not global_hash:
+                        await message.channel.send("❌ No banner.")
+                        return True
+                    banner_url = f"https://cdn.discordapp.com/banners/{user.id}/{global_hash}?size=4096"
                 color = self._highest_role_color(user if isinstance(user, discord.Member) else None)
                 fetched = await self.bot.fetch_user(user.id)
                 embed = discord.Embed(title=f"{fetched.display_name}'s server banner", color=color)
-                embed.set_image(url=url)
+                embed.set_image(url=banner_url)
                 await message.channel.send(embed=embed)
             except discord.HTTPException as e:
                 await message.channel.send(f"❌ HTTP {e.status}: {str(e.text)[:1900]}")
@@ -774,7 +821,7 @@ class MiscCommands:
                 return True
             try:
                 result = eval(expression)
-                await message.channel.send(str(result))
+                await message.channel.send(f"`{expression}` = `{result}`")
             except Exception as e:
                 await message.channel.send(f"❌ {type(e).__name__}: {str(e)[:1900]}")
             return True
