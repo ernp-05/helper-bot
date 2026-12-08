@@ -599,7 +599,7 @@ class MiscCommands:
         content = message.content.strip()
         lower = content.lower()
 
-        if lower.startswith('!avatar'):
+        if lower.startswith('!av'):
             user = self._resolve_user(message)
             try:
                 session = await self._get_session()
@@ -626,7 +626,7 @@ class MiscCommands:
                 await message.channel.send(f"❌ {type(e).__name__}: {str(e)[:1900]}")
             return True
 
-        if lower.startswith('!savatar'):
+        if lower.startswith('!sav'):
             user = self._resolve_user(message)
             if message.guild is None:
                 await message.channel.send("❌ This command only works in a server.")
@@ -666,7 +666,7 @@ class MiscCommands:
                 await message.channel.send(f"❌ {type(e).__name__}: {str(e)[:1900]}")
             return True
 
-        if lower.startswith('!banner'):
+        if lower.startswith('!bn'):
             user = self._resolve_user(message)
             try:
                 session = await self._get_session()
@@ -692,7 +692,7 @@ class MiscCommands:
                 await message.channel.send(f"❌ {type(e).__name__}: {str(e)[:1900]}")
             return True
 
-        if lower.startswith('!sbanner'):
+        if lower.startswith('!sbn'):
             user = self._resolve_user(message)
             if message.guild is None:
                 await message.channel.send("❌ This command only works in a server.")
