@@ -196,6 +196,17 @@ class MiscCommands:
                 return ZoneInfo(COUNTRY_TZ[name]), COUNTRY_TZ[name]
         return timezone.utc, "UTC+0"
 
+    def _banner_url_from_user(self, user):
+        banner = getattr(user, 'banner', None)
+        if banner is None:
+            return None
+        if isinstance(banner, str):
+            return f"https://cdn.discordapp.com/banners/{user.id}/{banner}?size=4096"
+        url = getattr(banner, 'url', None)
+        if url:
+            return url
+        return None
+
     def _setup_slash(self):
         @self.tree.command(name="alea", description="Random number")
         @app_commands.describe(input="N or N-M")
@@ -310,11 +321,8 @@ class MiscCommands:
             await interaction.response.defer(ephemeral=False)
             target = user or interaction.user
             try:
-                if isinstance(target, discord.Object):
-                    fetched = await self.bot.fetch_user(target.id)
-                else:
-                    fetched = target
-                banner_url = fetched.banner.url if fetched.banner else None
+                fetched = await self.bot.fetch_user(target.id)
+                banner_url = self._banner_url_from_user(fetched)
                 if banner_url is None:
                     await interaction.followup.send("❌ No banner.")
                     return
@@ -388,6 +396,7 @@ class MiscCommands:
                 await interaction.followup.send("\n".join(lines))
             except Exception as e:
                 await interaction.followup.send(f"❌ {type(e).__name__}: {str(e)[:1900]}")
+
         @time_group.command(name="diff", description="Exact difference in milliseconds between two times")
         @app_commands.describe(
             time1="Unix timestamp or ISO 8601 string",
@@ -513,13 +522,8 @@ class MiscCommands:
         if lower.startswith('!banner'):
             user = self._resolve_user(message)
             try:
-                if isinstance(user, discord.Object):
-                    fetched = await self.bot.fetch_user(user.id)
-                elif isinstance(user, discord.Member):
-                    fetched = await self.bot.fetch_user(user.id)
-                else:
-                    fetched = user
-                banner_url = fetched.banner.url if fetched.banner else None
+                fetched = await self.bot.fetch_user(user.id)
+                banner_url = self._banner_url_from_user(fetched)
                 if banner_url is None:
                     await message.channel.send("❌ No banner.")
                     return True
@@ -536,13 +540,8 @@ class MiscCommands:
         if lower.startswith('!gbanner'):
             user = self._resolve_user(message)
             try:
-                if isinstance(user, discord.Object):
-                    fetched = await self.bot.fetch_user(user.id)
-                elif isinstance(user, discord.Member):
-                    fetched = await self.bot.fetch_user(user.id)
-                else:
-                    fetched = user
-                banner_url = fetched.banner.url if fetched.banner else None
+                fetched = await self.bot.fetch_user(user.id)
+                banner_url = self._banner_url_from_user(fetched)
                 if banner_url is None:
                     await message.channel.send("❌ No banner.")
                     return True
