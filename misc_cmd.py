@@ -1,16 +1,58 @@
 import random
 import re
+import aiohttp
 import discord
-from discord import app_commands
+from discord import app_commands, Locale
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 from timezonelist import COUNTRY_TZ
+
+class SpanishTranslator(app_commands.Translator):
+    async def translate(self, string: app_commands.locale_str, locale: Locale, context) -> str | None:
+        if locale not in (Locale.spain_spanish, Locale.latin_american_spanish):
+            return None
+        translations = {
+            "Random number": "Número aleatorio",
+            "Show server info": "Muestra información del servidor",
+            "Count from a number to another": "Cuenta de un número a otro",
+            "Evaluate a Python math expression (owner/admin only)": "Evalúa una expresión matemática de Python (solo dueño/admin)",
+            "User info commands": "Comandos de información de usuario",
+            "Show a user's avatar": "Muestra el avatar de un usuario",
+            "Show a user's banner": "Muestra el banner de un usuario",
+            "Show a user's server avatar": "Muestra el avatar de servidor de un usuario",
+            "Show a user's server banner": "Muestra el banner de servidor de un usuario",
+            "Show a user's main info": "Muestra la información principal de un usuario",
+            "Time utilities": "Utilidades de tiempo",
+            "Convert a time between Unix, ISO, Discord and human formats": "Convierte una hora entre formatos Unix, ISO, Discord y humano",
+            "Exact difference in milliseconds between two times": "Diferencia exacta en milisegundos entre dos horas",
+            "Show date/time in a specific country": "Muestra fecha/hora en un país específico",
+            "N or N-M": "N o N-M",
+            "Start number": "Número inicial",
+            "End number (>= start)": "Número final (>= inicial)",
+            "Python expression to evaluate": "Expresión de Python a evaluar",
+            "User (default: yourself)": "Usuario (por defecto: tú)",
+            "Unix timestamp or ISO 8601 string": "Timestamp Unix o cadena ISO 8601",
+            "Day (1-31)": "Día (1-31)",
+            "Month (1-12)": "Mes (1-12)",
+            "Year": "Año",
+            "Hour (0-23, default 0)": "Hora (0-23, por defecto 0)",
+            "Minute (0-59, default 0)": "Minuto (0-59, por defecto 0)",
+            "Second (0-59, default 0)": "Segundo (0-59, por defecto 0)",
+            "Country name (original or English, case-insensitive). Default: UTC+0": "Nombre del país (original o inglés, sin distinguir mayúsculas). Por defecto: UTC+0",
+        }
+        return translations.get(string.message)
 
 class MiscCommands:
     def __init__(self, bot, tree):
         self.bot = bot
         self.tree = tree
+        self._session = None
         self._setup_slash()
+
+    async def _get_session(self):
+        if self._session is None or self._session.closed:
+            self._session = aiohttp.ClientSession()
+        return self._session
 
     def _highest_role_color(self, member):
         if member is None or not hasattr(member, 'roles'):
@@ -207,35 +249,32 @@ class MiscCommands:
             return url
         return None
 
-    async def _fetch_member_payload(self, guild, user_id):
-        try:
-            return await self.bot.http.request(
-                discord.http.Route(
-                    'GET', '/guilds/{guild_id}/members/{user_id}',
-                    guild_id=guild.id, user_id=user_id
-                )
-            )
-        except Exception:
-            return None
+    async def _api_get_member(self, guild_id, user_id):
+        session = await self._get_session()
+        headers = {"Authorization": f"Bot {self.bot.http.token}"}
+        async with session.get(f"https://discord.com/api/v10/guilds/{guild_id}/members/{user_id}", headers=headers) as resp:
+            if resp.status != 200:
+                return None
+            return await resp.json()
 
-    def _server_banner_url(self, guild_id, user_id, member_payload):
-        if not member_payload:
+    def _server_banner_url(self, guild_id, user_id, payload):
+        if not payload:
             return None
-        banner = member_payload.get('banner')
+        banner = payload.get('banner')
         if not banner:
             return None
         return f"https://cdn.discordapp.com/guilds/{guild_id}/users/{user_id}/banners/{banner}?size=4096"
 
-    def _server_avatar_url(self, guild_id, user_id, member_payload):
-        if not member_payload:
+    def _server_avatar_url(self, guild_id, user_id, payload):
+        if not payload:
             return None
-        avatar = member_payload.get('avatar')
+        avatar = payload.get('avatar')
         if not avatar:
             return None
         return f"https://cdn.discordapp.com/guilds/{guild_id}/users/{user_id}/avatars/{avatar}?size=4096"
 
     async def _resolve_savatar(self, guild, user_id):
-        payload = await self._fetch_member_payload(guild, user_id)
+        payload = await self._api_get_member(guild.id, user_id)
         url = self._server_avatar_url(guild.id, user_id, payload)
         if url:
             return url
@@ -243,7 +282,7 @@ class MiscCommands:
         return fetched.display_avatar.url if fetched.display_avatar else None
 
     async def _resolve_sbanner(self, guild, user_id):
-        payload = await self._fetch_member_payload(guild, user_id)
+        payload = await self._api_get_member(guild.id, user_id)
         url = self._server_banner_url(guild.id, user_id, payload)
         if url:
             return url
@@ -251,8 +290,8 @@ class MiscCommands:
         return self._banner_url_from_user(fetched)
 
     def _setup_slash(self):
-        @self.tree.command(name="alea", description="Random number")
-        @app_commands.describe(input="N or N-M")
+        @self.tree.command(name="alea", description=app_commands.locale_str("Random number"))
+        @app_commands.describe(input=app_commands.locale_str("N or N-M"))
         async def slash_alea(interaction: discord.Interaction, input: str):
             await interaction.response.defer(ephemeral=False)
             text = input.strip()
@@ -279,7 +318,7 @@ class MiscCommands:
                 return
             await interaction.followup.send("❌")
 
-        @self.tree.command(name="serverinfo", description="Show server info")
+        @self.tree.command(name="serverinfo", description=app_commands.locale_str("Show server info"))
         async def slash_serverinfo(interaction: discord.Interaction):
             await interaction.response.defer(ephemeral=False)
             if interaction.guild is None:
@@ -294,10 +333,10 @@ class MiscCommands:
             except Exception as e:
                 await interaction.followup.send(f"❌ {type(e).__name__}: {str(e)[:1900]}")
 
-        @self.tree.command(name="count", description="Count from a number to another")
+        @self.tree.command(name="count", description=app_commands.locale_str("Count from a number to another"))
         @app_commands.describe(
-            start="Start number",
-            end="End number (>= start)"
+            start=app_commands.locale_str("Start number"),
+            end=app_commands.locale_str("End number (>= start)")
         )
         async def slash_count(interaction: discord.Interaction, start: int, end: int):
             await interaction.response.defer(ephemeral=False)
@@ -320,8 +359,8 @@ class MiscCommands:
             embed.set_footer(text=f"Total numbers: {end - start + 1}")
             await interaction.followup.send(embed=embed)
 
-        @self.tree.command(name="math", description="Evaluate a Python math expression (owner/admin only)")
-        @app_commands.describe(expression="Python expression to evaluate")
+        @self.tree.command(name="math", description=app_commands.locale_str("Evaluate a Python math expression (owner/admin only)"))
+        @app_commands.describe(expression=app_commands.locale_str("Python expression to evaluate"))
         async def slash_math(interaction: discord.Interaction, expression: str):
             if interaction.guild is None or not self._is_owner_or_admin(interaction.user, interaction.guild):
                 await interaction.response.send_message("❌ Only the server owner or admins can use this.", ephemeral=True)
@@ -333,10 +372,10 @@ class MiscCommands:
             except Exception as e:
                 await interaction.followup.send(f"❌ {type(e).__name__}: {str(e)[:1900]}")
 
-        user_group = app_commands.Group(name="user", description="User info commands")
+        user_group = app_commands.Group(name="user", description=app_commands.locale_str("User info commands"))
 
-        @user_group.command(name="avatar", description="Show a user's avatar")
-        @app_commands.describe(user="User (default: yourself)")
+        @user_group.command(name="avatar", description=app_commands.locale_str("Show a user's avatar"))
+        @app_commands.describe(user=app_commands.locale_str("User (default: yourself)"))
         async def user_avatar(interaction: discord.Interaction, user: discord.User = None):
             await interaction.response.defer(ephemeral=False)
             target = user or interaction.user
@@ -358,8 +397,8 @@ class MiscCommands:
             except Exception as e:
                 await interaction.followup.send(f"❌ {type(e).__name__}: {str(e)[:1900]}")
 
-        @user_group.command(name="banner", description="Show a user's banner")
-        @app_commands.describe(user="User (default: yourself)")
+        @user_group.command(name="banner", description=app_commands.locale_str("Show a user's banner"))
+        @app_commands.describe(user=app_commands.locale_str("User (default: yourself)"))
         async def user_banner(interaction: discord.Interaction, user: discord.User = None):
             await interaction.response.defer(ephemeral=False)
             target = user or interaction.user
@@ -378,8 +417,8 @@ class MiscCommands:
             except Exception as e:
                 await interaction.followup.send(f"❌ {type(e).__name__}: {str(e)[:1900]}")
 
-        @user_group.command(name="savatar", description="Show a user's server avatar")
-        @app_commands.describe(user="User (default: yourself)")
+        @user_group.command(name="savatar", description=app_commands.locale_str("Show a user's server avatar"))
+        @app_commands.describe(user=app_commands.locale_str("User (default: yourself)"))
         async def user_savatar(interaction: discord.Interaction, user: discord.User = None):
             await interaction.response.defer(ephemeral=False)
             target = user or interaction.user
@@ -401,8 +440,8 @@ class MiscCommands:
             except Exception as e:
                 await interaction.followup.send(f"❌ {type(e).__name__}: {str(e)[:1900]}")
 
-        @user_group.command(name="sbanner", description="Show a user's server banner")
-        @app_commands.describe(user="User (default: yourself)")
+        @user_group.command(name="sbanner", description=app_commands.locale_str("Show a user's server banner"))
+        @app_commands.describe(user=app_commands.locale_str("User (default: yourself)"))
         async def user_sbanner(interaction: discord.Interaction, user: discord.User = None):
             await interaction.response.defer(ephemeral=False)
             target = user or interaction.user
@@ -424,8 +463,8 @@ class MiscCommands:
             except Exception as e:
                 await interaction.followup.send(f"❌ {type(e).__name__}: {str(e)[:1900]}")
 
-        @user_group.command(name="principal", description="Show a user's main info")
-        @app_commands.describe(user="User (default: yourself)")
+        @user_group.command(name="principal", description=app_commands.locale_str("Show a user's main info"))
+        @app_commands.describe(user=app_commands.locale_str("User (default: yourself)"))
         async def user_principal(interaction: discord.Interaction, user: discord.User = None):
             await interaction.response.defer(ephemeral=False)
             target = user or interaction.user
@@ -455,10 +494,10 @@ class MiscCommands:
 
         self.tree.add_command(user_group)
 
-        time_group = app_commands.Group(name="time", description="Time utilities")
+        time_group = app_commands.Group(name="time", description=app_commands.locale_str("Time utilities"))
 
-        @time_group.command(name="converter", description="Convert a time between Unix, ISO, Discord and human formats")
-        @app_commands.describe(input="Unix timestamp or ISO 8601 string")
+        @time_group.command(name="converter", description=app_commands.locale_str("Convert a time between Unix, ISO, Discord and human formats"))
+        @app_commands.describe(input=app_commands.locale_str("Unix timestamp or ISO 8601 string"))
         async def time_converter(interaction: discord.Interaction, input: str):
             await interaction.response.defer(ephemeral=False)
             try:
@@ -486,10 +525,10 @@ class MiscCommands:
             except Exception as e:
                 await interaction.followup.send(f"❌ {type(e).__name__}: {str(e)[:1900]}")
 
-        @time_group.command(name="diff", description="Exact difference in milliseconds between two times")
+        @time_group.command(name="diff", description=app_commands.locale_str("Exact difference in milliseconds between two times"))
         @app_commands.describe(
-            time1="Unix timestamp or ISO 8601 string",
-            time2="Unix timestamp or ISO 8601 string"
+            time1=app_commands.locale_str("Unix timestamp or ISO 8601 string"),
+            time2=app_commands.locale_str("Unix timestamp or ISO 8601 string")
         )
         async def time_diff(interaction: discord.Interaction, time1: str, time2: str):
             await interaction.response.defer(ephemeral=False)
@@ -511,15 +550,15 @@ class MiscCommands:
             except Exception as e:
                 await interaction.followup.send(f"❌ {type(e).__name__}: {str(e)[:1900]}")
 
-        @time_group.command(name="when", description="Show date/time in a specific country")
+        @time_group.command(name="when", description=app_commands.locale_str("Show date/time in a specific country"))
         @app_commands.describe(
-            day="Day (1-31)",
-            month="Month (1-12)",
-            year="Year",
-            hour="Hour (0-23, default 0)",
-            min="Minute (0-59, default 0)",
-            seg="Second (0-59, default 0)",
-            country="Country name (original or English, case-insensitive). Default: UTC+0"
+            day=app_commands.locale_str("Day (1-31)"),
+            month=app_commands.locale_str("Month (1-12)"),
+            year=app_commands.locale_str("Year"),
+            hour=app_commands.locale_str("Hour (0-23, default 0)"),
+            min=app_commands.locale_str("Minute (0-59, default 0)"),
+            seg=app_commands.locale_str("Second (0-59, default 0)"),
+            country=app_commands.locale_str("Country name (original or English, case-insensitive). Default: UTC+0")
         )
         async def time_when(
             interaction: discord.Interaction,
@@ -735,7 +774,7 @@ class MiscCommands:
                 return True
             try:
                 result = eval(expression)
-                await message.channel.send(f"`{expression}` = `{result}`")
+                await message.channel.send(str(result))
             except Exception as e:
                 await message.channel.send(f"❌ {type(e).__name__}: {str(e)[:1900]}")
             return True
