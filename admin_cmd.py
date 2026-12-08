@@ -2602,7 +2602,7 @@ class AdminCommands:
                     ok_any = True
             await message.add_reaction('✅' if ok_any else '❌')
             return True
-        if normalized.startswith('ban'):
+        if normalized.startswith('ban') and not normalized.startswith('banner'):
             if not self.actions.can_moderate(message.author, 'ban_members'):
                 await message.add_reaction('❌')
                 return True
