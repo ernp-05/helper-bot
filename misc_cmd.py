@@ -207,6 +207,49 @@ class MiscCommands:
             return url
         return None
 
+    async def _fetch_member_payload(self, guild, user_id):
+        try:
+            return await self.bot.http.request(
+                discord.http.Route(
+                    'GET', '/guilds/{guild_id}/members/{user_id}',
+                    guild_id=guild.id, user_id=user_id
+                )
+            )
+        except Exception:
+            return None
+
+    def _server_banner_url(self, guild_id, user_id, member_payload):
+        if not member_payload:
+            return None
+        banner = member_payload.get('banner')
+        if not banner:
+            return None
+        return f"https://cdn.discordapp.com/guilds/{guild_id}/users/{user_id}/banners/{banner}?size=4096"
+
+    def _server_avatar_url(self, guild_id, user_id, member_payload):
+        if not member_payload:
+            return None
+        avatar = member_payload.get('avatar')
+        if not avatar:
+            return None
+        return f"https://cdn.discordapp.com/guilds/{guild_id}/users/{user_id}/avatars/{avatar}?size=4096"
+
+    async def _resolve_savatar(self, guild, user_id):
+        payload = await self._fetch_member_payload(guild, user_id)
+        url = self._server_avatar_url(guild.id, user_id, payload)
+        if url:
+            return url
+        fetched = await self.bot.fetch_user(user_id)
+        return fetched.display_avatar.url if fetched.display_avatar else None
+
+    async def _resolve_sbanner(self, guild, user_id):
+        payload = await self._fetch_member_payload(guild, user_id)
+        url = self._server_banner_url(guild.id, user_id, payload)
+        if url:
+            return url
+        fetched = await self.bot.fetch_user(user_id)
+        return self._banner_url_from_user(fetched)
+
     def _setup_slash(self):
         @self.tree.command(name="alea", description="Random number")
         @app_commands.describe(input="N or N-M")
@@ -329,6 +372,52 @@ class MiscCommands:
                 color = self._highest_role_color(target if isinstance(target, discord.Member) else None)
                 embed = discord.Embed(title=f"{fetched.display_name}'s banner", color=color)
                 embed.set_image(url=banner_url)
+                await interaction.followup.send(embed=embed)
+            except discord.HTTPException as e:
+                await interaction.followup.send(f"❌ HTTP {e.status}: {str(e.text)[:1900]}")
+            except Exception as e:
+                await interaction.followup.send(f"❌ {type(e).__name__}: {str(e)[:1900]}")
+
+        @user_group.command(name="savatar", description="Show a user's server avatar")
+        @app_commands.describe(user="User (default: yourself)")
+        async def user_savatar(interaction: discord.Interaction, user: discord.User = None):
+            await interaction.response.defer(ephemeral=False)
+            target = user or interaction.user
+            if interaction.guild is None:
+                await interaction.followup.send("❌ This command only works in a server.")
+                return
+            try:
+                url = await self._resolve_savatar(interaction.guild, target.id)
+                if url is None:
+                    await interaction.followup.send("❌ No avatar.")
+                    return
+                fetched = await self.bot.fetch_user(target.id)
+                color = self._highest_role_color(target if isinstance(target, discord.Member) else None)
+                embed = discord.Embed(title=f"{fetched.display_name}'s server avatar", color=color)
+                embed.set_image(url=url)
+                await interaction.followup.send(embed=embed)
+            except discord.HTTPException as e:
+                await interaction.followup.send(f"❌ HTTP {e.status}: {str(e.text)[:1900]}")
+            except Exception as e:
+                await interaction.followup.send(f"❌ {type(e).__name__}: {str(e)[:1900]}")
+
+        @user_group.command(name="sbanner", description="Show a user's server banner")
+        @app_commands.describe(user="User (default: yourself)")
+        async def user_sbanner(interaction: discord.Interaction, user: discord.User = None):
+            await interaction.response.defer(ephemeral=False)
+            target = user or interaction.user
+            if interaction.guild is None:
+                await interaction.followup.send("❌ This command only works in a server.")
+                return
+            try:
+                url = await self._resolve_sbanner(interaction.guild, target.id)
+                if url is None:
+                    await interaction.followup.send("❌ No banner.")
+                    return
+                fetched = await self.bot.fetch_user(target.id)
+                color = self._highest_role_color(target if isinstance(target, discord.Member) else None)
+                embed = discord.Embed(title=f"{fetched.display_name}'s server banner", color=color)
+                embed.set_image(url=url)
                 await interaction.followup.send(embed=embed)
             except discord.HTTPException as e:
                 await interaction.followup.send(f"❌ HTTP {e.status}: {str(e.text)[:1900]}")
@@ -495,23 +584,20 @@ class MiscCommands:
                 await message.channel.send(f"❌ {type(e).__name__}: {str(e)[:1900]}")
             return True
 
-        if lower.startswith('!gavatar'):
+        if lower.startswith('!savatar'):
             user = self._resolve_user(message)
+            if message.guild is None:
+                await message.channel.send("❌ This command only works in a server.")
+                return True
             try:
-                if isinstance(user, discord.Object):
-                    fetched = await self.bot.fetch_user(user.id)
-                    member = message.guild.get_member(user.id) if message.guild else None
-                    avatar_url = member.guild_avatar.url if member and member.guild_avatar else (fetched.display_avatar.url if fetched.display_avatar else None)
-                    name = fetched.display_name
-                else:
-                    avatar_url = user.guild_avatar.url if getattr(user, 'guild_avatar', None) else (user.display_avatar.url if user.display_avatar else None)
-                    name = user.display_name
-                if avatar_url is None:
+                url = await self._resolve_savatar(message.guild, user.id)
+                if url is None:
                     await message.channel.send("❌ No avatar.")
                     return True
                 color = self._highest_role_color(user if isinstance(user, discord.Member) else None)
-                embed = discord.Embed(title=f"{name}'s server avatar", color=color)
-                embed.set_image(url=avatar_url)
+                fetched = await self.bot.fetch_user(user.id)
+                embed = discord.Embed(title=f"{fetched.display_name}'s server avatar", color=color)
+                embed.set_image(url=url)
                 await message.channel.send(embed=embed)
             except discord.HTTPException as e:
                 await message.channel.send(f"❌ HTTP {e.status}: {str(e.text)[:1900]}")
@@ -537,17 +623,20 @@ class MiscCommands:
                 await message.channel.send(f"❌ {type(e).__name__}: {str(e)[:1900]}")
             return True
 
-        if lower.startswith('!gbanner'):
+        if lower.startswith('!sbanner'):
             user = self._resolve_user(message)
+            if message.guild is None:
+                await message.channel.send("❌ This command only works in a server.")
+                return True
             try:
-                fetched = await self.bot.fetch_user(user.id)
-                banner_url = self._banner_url_from_user(fetched)
-                if banner_url is None:
+                url = await self._resolve_sbanner(message.guild, user.id)
+                if url is None:
                     await message.channel.send("❌ No banner.")
                     return True
                 color = self._highest_role_color(user if isinstance(user, discord.Member) else None)
-                embed = discord.Embed(title=f"{fetched.display_name}'s banner", color=color)
-                embed.set_image(url=banner_url)
+                fetched = await self.bot.fetch_user(user.id)
+                embed = discord.Embed(title=f"{fetched.display_name}'s server banner", color=color)
+                embed.set_image(url=url)
                 await message.channel.send(embed=embed)
             except discord.HTTPException as e:
                 await message.channel.send(f"❌ HTTP {e.status}: {str(e.text)[:1900]}")
