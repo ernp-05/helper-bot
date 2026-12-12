@@ -193,6 +193,16 @@ class UploadModal(discord.ui.Modal, title="Upload Images to ImgChest"):
             inline=False
         )
 
+        delete_text = (
+            f"{delete_url}\n\n"
+            "⚠️ **Delete URL can be used by any person, don't share this link** ⚠️"
+        )
+        embed.add_field(
+            name="🗑️ Delete URL",
+            value=delete_text,
+            inline=False
+        )
+
         created_raw = post_data.get("created")
         created_str = "Unknown"
         if created_raw:
@@ -224,17 +234,6 @@ class UploadModal(discord.ui.Modal, title="Upload Images to ImgChest"):
             return
 
         await interaction.followup.send(embed=embed, view=view)
-
-        if delete_url and delete_url != "Not available":
-            delete_embed = discord.Embed(
-                title="🗑️ Delete URL",
-                description=(
-                    f"{delete_url}\n\n"
-                    "⚠️ **Delete URL can be used by any person, don't share this link** ⚠️"
-                ),
-                color=discord.Color.red()
-            )
-            await interaction.followup.send(embed=delete_embed, ephemeral=True)
 
 
 class AddImagesModal(discord.ui.Modal, title="Add Images to ImgChest Post"):
@@ -724,6 +723,7 @@ class ImgChestCommands:
             if save_api and api_key:
                 user_apis[interaction.user.id] = api_key
 
+            # Obtener nsfw del post para poder bloquear correctamente
             url = f"https://api.imgchest.com/v1/post/{post_id}"
             headers = {"Authorization": f"Bearer {final_api}"}
             post_nsfw = False
@@ -755,12 +755,11 @@ class ImgChestCommands:
             api_key: str = None,
             save_api: bool = False
         ):
-            await interaction.response.defer(ephemeral=True)
+            await interaction.response.defer()
 
             if not delete_url and not post_id:
                 await interaction.followup.send(
-                    "❌ You must provide either a `delete_url` or a `post_id`.",
-                    ephemeral=True
+                    "❌ You must provide either a `delete_url` or a `post_id`."
                 )
                 return
 
@@ -774,8 +773,7 @@ class ImgChestCommands:
             if not target_url:
                 if not final_api:
                     await interaction.followup.send(
-                        "❌ To delete by ID you need an API Key.",
-                        ephemeral=True
+                        "❌ To delete by ID you need an API Key."
                     )
                     return
 
@@ -786,38 +784,27 @@ class ImgChestCommands:
                     try:
                         async with session.get(view_url, headers=headers) as resp:
                             if resp.status == 404:
-                                await interaction.followup.send(
-                                    "ID wrong or private gallery",
-                                    ephemeral=True
-                                )
+                                await interaction.followup.send("ID wrong or private gallery")
                                 return
                             if resp.status != 200:
                                 error_text = await resp.text()
                                 await interaction.followup.send(
-                                    f"❌ API error ({resp.status}): {error_text[:500]}",
-                                    ephemeral=True
+                                    f"❌ API error ({resp.status}): {error_text[:500]}"
                                 )
                                 return
                             data = await resp.json()
                     except Exception as e:
-                        await interaction.followup.send(
-                            f"❌ Connection error: {str(e)}",
-                            ephemeral=True
-                        )
+                        await interaction.followup.send(f"❌ Connection error: {str(e)}")
                         return
 
                 if data.get("message") == "Not Found!":
-                    await interaction.followup.send(
-                        "ID wrong or private gallery",
-                        ephemeral=True
-                    )
+                    await interaction.followup.send("ID wrong or private gallery")
                     return
 
                 target_url = data.get("data", {}).get("delete_url")
                 if not target_url:
                     await interaction.followup.send(
-                        "❌ Could not retrieve the delete URL. The post may be private or you don't own it.",
-                        ephemeral=True
+                        "❌ Could not retrieve the delete URL. The post may be private or you don't own it."
                     )
                     return
 
@@ -827,20 +814,13 @@ class ImgChestCommands:
                         if resp.status not in (200, 204):
                             error_text = await resp.text()
                             await interaction.followup.send(
-                                f"❌ Failed to delete ({resp.status}): {error_text[:500]}",
-                                ephemeral=True
+                                f"❌ Failed to delete ({resp.status}): {error_text[:500]}"
                             )
                             return
                 except Exception as e:
-                    await interaction.followup.send(
-                        f"❌ Connection error: {str(e)}",
-                        ephemeral=True
-                    )
+                    await interaction.followup.send(f"❌ Connection error: {str(e)}")
                     return
 
-            await interaction.followup.send(
-                "✅ Post deleted successfully.",
-                ephemeral=True
-            )
+            await interaction.followup.send("✅ Post deleted successfully.")
 
         self.tree.add_command(imgchest_group)
