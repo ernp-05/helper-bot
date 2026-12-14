@@ -16,10 +16,18 @@ from minigames.hi_lo import HiLoCommands
 from welcome_system import WelcomeSystem
 
 if len(sys.argv) < 2:
-    print("Usage: python bot.py <TOKEN>")
+    print("Usage: python bot.py <TOKEN> [--users ID1,ID2,...]")
     sys.exit(1)
 
 TOKEN = sys.argv[1]
+
+CODE_LEVEL_USERS = set()
+for i, arg in enumerate(sys.argv):
+    if arg == "--users" and i + 1 < len(sys.argv):
+        for uid in sys.argv[i + 1].split(","):
+            uid = uid.strip()
+            if uid:
+                CODE_LEVEL_USERS.add(int(uid))
 
 app = Flask(__name__)
 
@@ -48,6 +56,23 @@ ALLOWED_IDS = set()
 ALLOWED_LOCK = asyncio.Lock()
 RATE_LIMITED = False
 
+create_list = CreateList(client, tree)
+create_list.create_list()
+
+json_cmd = JsonCommands(client, tree)
+
+actions = Actions(client)
+admin_cmd = AdminCommands(tree, actions)
+channel_cmd = ChannelCommands(tree, actions)
+role_cmd = RoleCommands(tree, actions)
+imgchest_cmd = ImgChestCommands(client, tree)
+misc_cmd = MiscCommands(client, tree)
+dice_game = DiceGame(client, tree)
+ttt_cmd = TicTacToeCommands(client, tree)
+hilo_cmd = HiLoCommands(client, tree)
+
+welcome_system = WelcomeSystem(client, welcome_channel_id=None)
+
 
 async def handle_429():
     global RATE_LIMITED
@@ -65,7 +90,7 @@ async def refresh_allowed_ids():
                 await handle_429()
                 return
             raise
-        ids = set()
+        ids = set(CODE_LEVEL_USERS)
         if info.owner:
             ids.add(info.owner.id)
         if info.team:
@@ -103,6 +128,21 @@ async def on_message(message: discord.Message):
     if not is_allowed(message.author.id):
         return
     try:
+        if message.content and message.content.startswith('!'):
+            stripped = message.content.strip()
+            rest = stripped[1:].strip()
+            low = rest.lower()
+            if low.startswith('adduser'):
+                parts = rest[len('adduser'):].strip()
+                added = []
+                for uid in parts.split(","):
+                    uid = uid.strip()
+                    if uid.isdigit():
+                        CODE_LEVEL_USERS.add(int(uid))
+                        added.append(uid)
+                if added:
+                    await refresh_allowed_ids()
+                return
         if message.guild is not None and message.content:
             bl_level = actions.check_blacklist(message)
             if bl_level is not None:
