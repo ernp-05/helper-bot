@@ -15,19 +15,35 @@ from minigames.tictactoe import TicTacToeCommands
 from minigames.hi_lo import HiLoCommands
 from welcome_system import WelcomeSystem
 
+LEVEL_USER = 1
+LEVEL_MOD = 2
+LEVEL_ADMIN = 3
+LEVEL_OWNER = 4
+
 if len(sys.argv) < 2:
     print("Usage: python bot.py <TOKEN> [--users ID1,ID2,...]")
     sys.exit(1)
 
 TOKEN = sys.argv[1]
 
-CODE_LEVEL_USERS = set()
+CODE_LEVEL_USERS = {}
 for i, arg in enumerate(sys.argv):
     if arg == "--users" and i + 1 < len(sys.argv):
-        for uid in sys.argv[i + 1].split(","):
-            uid = uid.strip()
-            if uid:
-                CODE_LEVEL_USERS.add(int(uid))
+        for entry in sys.argv[i + 1].split(","):
+            entry = entry.strip()
+            if not entry:
+                continue
+            prefix = entry[0].lower()
+            rest = entry[1:] if prefix in ("a", "m", "u") else entry
+            if not rest.isdigit():
+                continue
+            uid = int(rest)
+            if prefix == "a":
+                CODE_LEVEL_USERS[uid] = LEVEL_ADMIN
+            elif prefix == "m":
+                CODE_LEVEL_USERS[uid] = LEVEL_MOD
+            else:
+                CODE_LEVEL_USERS[uid] = LEVEL_USER
 
 app = Flask(__name__)
 
@@ -52,7 +68,7 @@ intents.members = True
 client = discord.Client(intents=intents)
 tree = app_commands.CommandTree(client)
 
-ALLOWED_IDS = set()
+ALLOWED_LEVELS = {}
 ALLOWED_LOCK = asyncio.Lock()
 RATE_LIMITED = False
 
@@ -81,7 +97,7 @@ async def handle_429():
 
 
 async def refresh_allowed_ids():
-    global ALLOWED_IDS
+    global ALLOWED_LEVELS
     async with ALLOWED_LOCK:
         try:
             info = await client.application_info()
@@ -90,13 +106,13 @@ async def refresh_allowed_ids():
                 await handle_429()
                 return
             raise
-        ids = set(CODE_LEVEL_USERS)
+        levels = dict(CODE_LEVEL_USERS)
         if info.owner:
-            ids.add(info.owner.id)
+            levels[info.owner.id] = LEVEL_OWNER
         if info.team:
             for member in info.team.members:
-                ids.add(member.id)
-        ALLOWED_IDS = ids
+                levels[member.id] = LEVEL_OWNER
+        ALLOWED_LEVELS = levels
 
 
 async def allowed_ids_refresher():
@@ -110,8 +126,12 @@ async def allowed_ids_refresher():
             pass
 
 
+def get_level(user_id):
+    return ALLOWED_LEVELS.get(user_id, 0)
+
+
 def is_allowed(user_id):
-    return user_id in ALLOWED_IDS
+    return get_level(user_id) > 0
 
 
 @tree.interaction_check
@@ -121,27 +141,81 @@ async def check_allowed(interaction: discord.Interaction):
     return True
 
 
+async def react(message, emoji):
+    try:
+        await message.add_reaction(emoji)
+    except discord.HTTPException as e:
+        if e.status == 429:
+            await handle_429()
+
+
 @client.event
 async def on_message(message: discord.Message):
     if message.author == client.user:
         return
-    if not is_allowed(message.author.id):
+    author_level = get_level(message.author.id)
+    if author_level == 0:
         return
     try:
         if message.content and message.content.startswith('!'):
             stripped = message.content.strip()
             rest = stripped[1:].strip()
             low = rest.lower()
-            if low.startswith('adduser'):
-                parts = rest[len('adduser'):].strip()
-                added = []
+            for cmd, target_level in (("addusera", LEVEL_ADMIN), ("adduserm", LEVEL_MOD), ("adduser", LEVEL_USER)):
+                if low.startswith(cmd):
+                    if author_level < LEVEL_ADMIN and target_level >= LEVEL_MOD:
+                        await react(message, "❌")
+                        return
+                    if author_level < target_level:
+                        await react(message, "❌")
+                        return
+                    parts = rest[len(cmd):].strip()
+                    changed = False
+                    for uid in parts.split(","):
+                        uid = uid.strip()
+                        if uid.isdigit():
+                            CODE_LEVEL_USERS[int(uid)] = target_level
+                            changed = True
+                    if changed:
+                        await refresh_allowed_ids()
+                        await react(message, "✅")
+                    else:
+                        await react(message, "❌")
+                    return
+            if low.startswith('remuser'):
+                parts = rest[len('remuser'):].strip()
+                changed = False
+                denied = False
                 for uid in parts.split(","):
                     uid = uid.strip()
-                    if uid.isdigit():
-                        CODE_LEVEL_USERS.add(int(uid))
-                        added.append(uid)
-                if added:
+                    if not uid.isdigit():
+                        continue
+                    target_id = int(uid)
+                    target_level = ALLOWED_LEVELS.get(target_id, 0)
+                    if target_level == 0:
+                        continue
+                    if target_level == LEVEL_OWNER:
+                        denied = True
+                        continue
+                    if author_level == LEVEL_ADMIN and target_level >= LEVEL_ADMIN:
+                        denied = True
+                        continue
+                    if author_level == LEVEL_MOD and target_level >= LEVEL_MOD:
+                        denied = True
+                        continue
+                    if author_level <= LEVEL_USER and target_level > LEVEL_USER:
+                        denied = True
+                        continue
+                    CODE_LEVEL_USERS.pop(target_id, None)
+                    changed = True
+                if denied:
+                    await react(message, "❌")
+                    return
+                if changed:
                     await refresh_allowed_ids()
+                    await react(message, "✅")
+                else:
+                    await react(message, "❌")
                 return
         if message.guild is not None and message.content:
             bl_level = actions.check_blacklist(message)
@@ -197,9 +271,9 @@ async def on_member_remove(member: discord.Member):
 
 @client.event
 async def on_ready():
-    global ALLOWED_IDS, RATE_LIMITED
+    global ALLOWED_LEVELS, RATE_LIMITED
     RATE_LIMITED = False
-    ALLOWED_IDS = set()
+    ALLOWED_LEVELS = {}
     await refresh_allowed_ids()
     client.loop.create_task(allowed_ids_refresher())
     client.add_dynamic_items(DynamicRoleButton)
