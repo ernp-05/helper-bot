@@ -176,7 +176,7 @@ class RoleButtonsView(discord.ui.View):
             self.add_item(DynamicRoleButton(role.id, label, style, emoji, self.button_type))
 
 class SendEmbModal(discord.ui.Modal):
-    def __init__(self, color, channel, role_labels, button_style, button_emoji, pic_url, pic_pos, edit_target=None, edit_text_only=False, button_type="addrem"):
+    def __init__(self, color, channel, role_labels, button_style, button_emoji, pic_url, pic_file, pic_pos, edit_target=None, edit_text_only=False, button_type="addrem", no_emb_text=None):
         super().__init__(title="Send embed")
         self.color = color
         self.channel = channel
@@ -184,10 +184,12 @@ class SendEmbModal(discord.ui.Modal):
         self.button_style = button_style
         self.button_emoji = button_emoji
         self.pic_url = pic_url
+        self.pic_file = pic_file
         self.pic_pos = pic_pos
         self.edit_target = edit_target
         self.edit_text_only = edit_text_only
         self.button_type = button_type if button_type in ("addrem", "add", "rem", "select") else "addrem"
+        self.no_emb_text = no_emb_text
 
         default_title = ""
         default_text = ""
@@ -208,7 +210,7 @@ class SendEmbModal(discord.ui.Modal):
         self.text = discord.ui.TextInput(
             label="Text",
             style=discord.TextStyle.paragraph,
-            required=True,
+            required=False,
             max_length=4000,
             default=default_text,
         )
@@ -226,23 +228,35 @@ class SendEmbModal(discord.ui.Modal):
     async def on_submit(self, interaction: discord.Interaction):
         embed = discord.Embed(
             title=str(self.title_input.value) if self.title_input.value else None,
-            description=str(self.text.value),
+            description=str(self.text.value) if self.text.value else None,
             color=self.color,
         )
         if self.footer.value:
             embed.set_footer(text=str(self.footer.value))
-        if self.pic_url:
+
+        file = None
+        image_url = None
+        if self.pic_file:
+            file = await self.pic_file.to_file()
+            image_url = f"attachment://{file.filename}"
+        elif self.pic_url:
+            image_url = self.pic_url
+
+        if image_url:
             if self.pic_pos == "image":
-                embed.set_image(url=self.pic_url)
+                embed.set_image(url=image_url)
             else:
-                embed.set_thumbnail(url=self.pic_url)
+                embed.set_thumbnail(url=image_url)
 
         if self.edit_target is not None:
             view = None
             if not self.edit_text_only:
                 view = RoleButtonsView(self.role_labels, self.button_style, self.button_emoji, self.button_type) if self.role_labels else None
             try:
-                await self.edit_target.edit(embed=embed, view=view)
+                if file:
+                    await self.edit_target.edit(content=self.no_emb_text or None, embed=embed, view=view, attachments=[file])
+                else:
+                    await self.edit_target.edit(content=self.no_emb_text or None, embed=embed, view=view)
             except Exception:
                 await interaction.response.send_message("❌ Could not edit message.", ephemeral=True)
                 return
@@ -251,7 +265,10 @@ class SendEmbModal(discord.ui.Modal):
 
         view = RoleButtonsView(self.role_labels, self.button_style, self.button_emoji, self.button_type) if self.role_labels else None
         try:
-            await self.channel.send(embed=embed, view=view)
+            if file:
+                await self.channel.send(content=self.no_emb_text or None, embed=embed, view=view, file=file)
+            else:
+                await self.channel.send(content=self.no_emb_text or None, embed=embed, view=view)
         except Exception:
             await interaction.response.send_message("❌ Could not send message.", ephemeral=True)
             return

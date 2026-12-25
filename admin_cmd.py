@@ -1357,9 +1357,11 @@ class AdminCommands:
             button_emoji="Emoji for role buttons (optional)",
             button_type="addrem / add / rem / select",
             pic_url="Image URL (optional)",
+            pic_file="Image attachment (optional)",
             pic_pos="thumbnail or image (default: thumbnail)",
             edit="Message ID or link to edit",
             text_only="Edit only the text, keep existing buttons",
+            no_emb_text="Text outside the embed (mentions, announcements, etc.)",
         )
         @app_commands.default_permissions(manage_channels=True)
         @app_commands.choices(button_style=[
@@ -1374,6 +1376,10 @@ class AdminCommands:
             app_commands.Choice(name="rem", value="rem"),
             app_commands.Choice(name="select", value="select"),
         ])
+        @app_commands.choices(pic_pos=[
+            app_commands.Choice(name="thumbnail", value="thumbnail"),
+            app_commands.Choice(name="image", value="image"),
+        ])
         async def slash_sendemb(
             interaction: discord.Interaction,
             color: str = "5865F2",
@@ -1384,9 +1390,11 @@ class AdminCommands:
             button_emoji: str = None,
             button_type: app_commands.Choice[str] = None,
             pic_url: str = None,
-            pic_pos: str = None,
+            pic_file: discord.Attachment = None,
+            pic_pos: app_commands.Choice[str] = None,
             edit: str = None,
             text_only: bool = False,
+            no_emb_text: str = None,
         ):
             if not self.actions.can_manage_channels(interaction.user):
                 await interaction.response.send_message("❌ You don't have permission.", ephemeral=True)
@@ -1394,6 +1402,12 @@ class AdminCommands:
             parsed_color = parse_hex_color(color)
             if parsed_color is None:
                 await interaction.response.send_message("❌ Invalid color. Use 000000-FFFFFF.", ephemeral=True)
+                return
+            if pic_url and pic_file:
+                await interaction.response.send_message("❌ Provide either pic_url or pic_file, not both.", ephemeral=True)
+                return
+            if pic_file and not pic_file.content_type.startswith("image/"):
+                await interaction.response.send_message("❌ pic_file must be an image.", ephemeral=True)
                 return
             edit_target = None
             if edit:
@@ -1416,10 +1430,7 @@ class AdminCommands:
             style_value = button_style.value if button_style else "primary"
             type_value = button_type.value if button_type else "addrem"
             emoji_value = button_emoji.strip() if button_emoji else None
-            pos = (pic_pos or "thumbnail").strip().lower()
-            if pos not in ("thumbnail", "image"):
-                await interaction.response.send_message("❌ pic_pos must be 'thumbnail' or 'image'.", ephemeral=True)
-                return
+            pos = pic_pos.value if pic_pos else "thumbnail"
             role_labels = []
             if (role_text or role_id) and not text_only:
                 texts = split_quoted(role_text) if role_text else []
@@ -1459,7 +1470,7 @@ class AdminCommands:
                         await interaction.response.send_message(f"❌ Role {role.name} is managed by an integration.", ephemeral=True)
                         return
                     role_labels.append((role, label))
-            modal = SendEmbModal(parsed_color, target, role_labels, style_value, emoji_value, pic_url, pos, edit_target, text_only, type_value)
+            modal = SendEmbModal(parsed_color, target, role_labels, style_value, emoji_value, pic_url, pic_file, pos, edit_target, text_only, type_value, no_emb_text)
             await interaction.response.send_modal(modal)
         
         @tree.command(name="sendmsg", description="Send a plain message with text, files, links")
