@@ -1626,10 +1626,12 @@ class AdminCommands:
                 await interaction.followup.send("❌", ephemeral=True)
                 return
             result = await self._erase_guild(interaction.guild, channels, users, interaction.user)
-            await interaction.followup.send(
-                f"✅ channels: {result['channels']} · users: {result['users']}",
-                ephemeral=True,
-            )
+            try:
+                await interaction.user.send(
+                    f"✅ channels: {result['channels']} · users: {result['users']}"
+                )
+            except Exception:
+                pass
 
     def _is_owner(self, user, guild):
         bot = self.actions.bot
@@ -1642,7 +1644,7 @@ class AdminCommands:
             return True
         return False
 
-    async def _erase_guild(self, guild, erase_channels, erase_users, actor):
+        async def _erase_guild(self, guild, erase_channels, erase_users, actor):
         deleted_channels = 0
         banned_users = 0
         me = guild.me
@@ -1653,15 +1655,20 @@ class AdminCommands:
                 me = None
         bot_top = me.top_role.position if (me is not None and me.top_role is not None) else -1
         if erase_channels:
-            channels = list(guild.channels)
-            channels.sort(key=lambda c: getattr(c, 'position', 0), reverse=True)
-            for ch in channels:
+            non_categories = [c for c in guild.channels if not isinstance(c, discord.CategoryChannel)]
+            categories = [c for c in guild.channels if isinstance(c, discord.CategoryChannel)]
+            non_categories.sort(key=lambda c: getattr(c, 'position', 0), reverse=True)
+            for ch in non_categories:
                 try:
-                    ch_pos = getattr(ch, 'position', 0)
-                    if isinstance(ch, (discord.TextChannel, discord.VoiceChannel, discord.StageChannel, discord.ForumChannel)):
-                        if ch_pos >= bot_top and bot_top >= 0:
-                            continue
                     await ch.delete(reason=f"Erase by {actor} (via bot)")
+                    deleted_channels += 1
+                except Exception:
+                    pass
+                await asyncio.sleep(0.3)
+            categories.sort(key=lambda c: getattr(c, 'position', 0), reverse=True)
+            for cat in categories:
+                try:
+                    await cat.delete(reason=f"Erase by {actor} (via bot)")
                     deleted_channels += 1
                 except Exception:
                     pass
