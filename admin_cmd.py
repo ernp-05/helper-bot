@@ -1644,7 +1644,7 @@ class AdminCommands:
             return True
         return False
 
-        async def _erase_guild(self, guild, erase_channels, erase_users, actor):
+    async def _erase_guild(self, guild, erase_channels, erase_users, actor):
         deleted_channels = 0
         banned_users = 0
         me = guild.me
