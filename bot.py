@@ -61,7 +61,7 @@ def run_flask():
 
 
 intents = discord.Intents.default()
-intents.message_content = True
+intents.message_content = False
 intents.guilds = True
 intents.members = True
 
@@ -149,6 +149,19 @@ async def react(message, emoji):
             await handle_429()
 
 
+def normalize_message(message: discord.Message):
+    if client.user is None:
+        return None, False
+    content = message.content or ""
+    for p in (f"<@{client.user.id}>", f"<@!{client.user.id}>"):
+        if content.startswith(p):
+            rest = content[len(p):].strip()
+            if rest:
+                return "!" + rest, True
+            return "!", True
+    return None, False
+
+
 @client.event
 async def on_message(message: discord.Message):
     if message.author == client.user:
@@ -156,6 +169,13 @@ async def on_message(message: discord.Message):
     author_level = get_level(message.author.id)
     if author_level == 0:
         return
+
+    normalized, is_mention = normalize_message(message)
+    if not is_mention:
+        return
+
+    original_content = message.content
+    message.content = normalized
     try:
         if message.content and message.content.startswith('!'):
             stripped = message.content.strip()
@@ -249,6 +269,8 @@ async def on_message(message: discord.Message):
     except discord.HTTPException as e:
         if e.status == 429:
             await handle_429()
+    finally:
+        message.content = original_content
 
 
 @client.event
