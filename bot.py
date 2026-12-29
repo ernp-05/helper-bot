@@ -307,16 +307,10 @@ async def on_ready():
 
 
 def main():
-    while True:
-        try:
-            client.run(TOKEN)
-        except Exception as e:
-            print(f"Error: {e}")
-        if RATE_LIMITED:
-            print("Rate limited. Sleeping 3600s...")
-            time.sleep(3600)
-        else:
-            time.sleep(5)
+    try:
+        client.run(TOKEN)
+    except Exception as e:
+        print(f"Error: {e}")
 
 
 threading.Thread(target=run_flask, daemon=True).start()
