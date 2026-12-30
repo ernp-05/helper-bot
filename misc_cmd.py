@@ -317,7 +317,7 @@ class MiscCommands:
             await interaction.response.defer(ephemeral=False)
             try:
                 result = eval(expression)
-                await interaction.followup.send(f"`{expression}` = `{result}`")
+                await interaction.followup.send(f"{result}")
             except Exception as e:
                 await interaction.followup.send(f"❌ {type(e).__name__}: {str(e)[:1900]}")
 
@@ -821,7 +821,7 @@ class MiscCommands:
                 return True
             try:
                 result = eval(expression)
-                await message.channel.send(f"`{expression}` = `{result}`")
+                await message.channel.send(f"{result}")
             except Exception as e:
                 await message.channel.send(f"❌ {type(e).__name__}: {str(e)[:1900]}")
             return True
